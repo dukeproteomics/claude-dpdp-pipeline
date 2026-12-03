@@ -632,3 +632,6 @@ One Spectronaut analysis, one TSV, with per-run `EG.TotalQuantity`, `EG.Qvalue` 
   `_q05_limpa_`): 3.21M values (+11%), misaligned about 17% fewer. Perseus: 3,896 true calls, observed FDR 1.5% / worst 2.1% (Spectronaut
   raw 4,069 / 1.6 / 2.9; DIA-NN 1% 3,812 / 2.4 / 5.3), wrong-direction 8.7 (1%: 13.7). But E. coli ratios compress: mean |bias| 0.39
   vs 0.14, worst in comparisons against E5 (E40/E5 -0.74 log2), so the extra values at low abundance read high. limpa: 4,463 / 4.2 / 6.9.
+- Run q 0.02 (+ global 0.01) from the same q 0.05 report (`10658_diann_q02_120326`, `_q02_limpa_`): 3.07M values. Perseus 3,888 true calls,
+  observed FDR 2.2% / worst 4.7%, wrong-direction 10.7, E. coli |bias| 0.24. In between 1% and 0.05 on every measure, no sweet spot:
+  recovering values trades fewer false calls for compressed low-abundance ratios.
