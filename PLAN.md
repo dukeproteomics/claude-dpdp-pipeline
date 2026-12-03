@@ -628,3 +628,7 @@ One Spectronaut analysis, one TSV, with per-run `EG.TotalQuantity`, `EG.Qvalue` 
   Of the 13,358 missing values in DIA-NN's misaligned precursors, 26% pass 1% in the rerun, 26% have q 0.01-0.02, 20% 0.02-0.05, 28% are
   not reported; recovered values are close to the measured replicate (median 0.83x). So most are real signal just past the run-level
   1% cutoff. Next idea: precursor identity at 1% global / library q, values kept at run q <= 0.05 (like Spectronaut).
+- DIA-NN q 0.05 report loaded with run q <= 0.05 and global precursor + protein q <= 0.01 (`10658_diann_q05_120326`, perseus;
+  `_q05_limpa_`): 3.21M values (+11%), misaligned about 17% fewer. Perseus: 3,896 true calls, observed FDR 1.5% / worst 2.1% (Spectronaut
+  raw 4,069 / 1.6 / 2.9; DIA-NN 1% 3,812 / 2.4 / 5.3), wrong-direction 8.7 (1%: 13.7). But E. coli ratios compress: mean |bias| 0.39
+  vs 0.14, worst in comparisons against E5 (E40/E5 -0.74 log2), so the extra values at low abundance read high. limpa: 4,463 / 4.2 / 6.9.
