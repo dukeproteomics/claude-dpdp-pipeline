@@ -1,21 +1,34 @@
 ---
 name: dpdp-load
-description: Step 1 of the DPDP proteomics pipeline (same as the Shiny app's Load tab). Use when starting a new proteomics project from a search-engine report (Spectronaut, Proteome Discoverer, FragPipe) and a sample description (design) Excel file. Creates the project folder and SQLite .db, detects data source and format, checks sample IDs, and reports per-sample missingness.
+description: Step 1 of the DPDP proteomics pipeline (same as the Shiny app's Load tab). Use when starting a new proteomics project from a search-engine report (Spectronaut, DIA-NN, Proteome Discoverer) and a sample description (design) Excel file. Creates the project folder and SQLite .db, detects data source and format, checks sample IDs, and reports per-sample missingness.
 ---
 
 # DPDP Step 1 — Load
 
 ## Inputs
 - **Design file** (.xlsx, sheet `SampleList`): columns `Set, Raw_Order, Replicate, QC Spike Level, ID, Label, Group`.
-- **Data file**: Spectronaut report (.tsv), or PD PSMs export (expects a matching `PeptideGroups` file next to it).
+- **Data file**: Spectronaut report (.tsv), DIA-NN 2.x `report.parquet`, or PD PSMs export (expects a matching `PeptideGroups` file next to it).
 - **Prefix**: project name. Convention: `<project#>_<MMDDYY>`, e.g. `11488_110326`. Ask the user if unsure.
 
 ## Run
 ```bash
 cd /home/user/Claude_Shiny
 Rscript pipeline/steps/01_load.R --design=<xlsx> --data=<report> --prefix=<prefix> [--outdir=data] [--overwrite] \
-  [--sp_fill=raw|background] [--sp_qvalue=0.01]
+  [--sp_fill=raw|background] [--sp_qvalue=0.01] \
+  [--diann_qvalue=0.01] [--diann_pg_qvalue=0.01] [--fasta=<a.fasta,b.fasta>]   # DIA-NN only
 ```
+- **New project folder:** `pipeline/run_step.sh pipeline/steps/01_load.R ...` works too (it keeps stderr in a temp file until Load
+  has made the folder, then moves it to `Error/01_load_stderr.log`).
+- **DIA-NN report** (`report.parquet`, `pipeline/diann.R`, 2026-12-03). Load converts it to the Spectronaut precursor layout and then
+  loads it the same way, so Parameters, **every Filter option** and the later steps run unchanged (they use only intensities,
+  accessions and sequences). The converted table is kept in `Extra/`; param `search_engine = DIA-NN`.
+  - Value kept when the run-specific `Q.Value <= diann_qvalue` and `PG.Q.Value <= diann_pg_qvalue`; nothing is filled, so the export
+    type is always **raw**. Search with `--no-norm` (the pipeline normalizes).
+  - Sample columns follow the design's `Raw_Order`: each design ID must match exactly one DIA-NN run (same rules as the sample ID
+    check), and every run must be in the design. A run that failed in DIA-NN has no data: leave it out of the sample sheet.
+  - Organisms come from the FASTA headers (`OS=`), FASTA paths from the DIA-NN command line in `report.log.txt`, or `--fasta`.
+    Descriptions and peptide positions come from `report.protein_description.tsv` next to the report.
+  - Phospho / PTM DIA-NN reports are refused for now (the app's PTM path needs Spectronaut's `EG.PTMProbabilities`).
 - **Spectronaut export type** (user decision 2026-11-04; `pipeline/spectronaut.R`). Accepted: **raw** (no background, no imputation)
   and **background-signal** exports, one TSV. Load checks before creating anything:
   - `EG.IsImputed = True` anywhere: global / run-wise imputation export, **refused** (the flag also marks measured values).
@@ -40,6 +53,7 @@ Read `data/<prefix>/steps/01_load/summary.json` and report:
    `full_id_check` FALSE for **SPQC** samples is fine (pooled QC, order within SPQC doesn't matter).
 4. **Missingness per sample:** point out samples well above the others. Don't decide anything here; it feeds TIC (Step 2) and QC.
 5. **Spectronaut export** (`spectronaut_fill`): type, measured, filled by Spectronaut, empty. Say which it is and what it means.
+   For DIA-NN (`search_engine`, `diann`): version, values kept at the q cutoffs, precursors, protein groups, FASTA files.
 6. **Organisms:** the main species plus a few others is normal.
 
 ## Review page and decision

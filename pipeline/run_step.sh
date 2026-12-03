@@ -15,7 +15,18 @@ for a in "$@"; do
 done
 [ -z "$run_dir" ] && [ -n "$prefix" ] && run_dir="$outdir/$prefix"
 step="$(basename "$script" .R)"
-if [ -n "$run_dir" ]; then
+if [ -n "$run_dir" ] && [ ! -d "$run_dir" ]; then
+  # New project (Load): the step refuses an existing folder and the app's create_dir() empties Error/, so log to a temp file
+  # and move it into <run_dir>/Error/ when the step is done.
+  tmp="$(mktemp)"
+  printf '\n==== %s %s %s\n' "$(date '+%F %T')" "$step" "$*" >> "$tmp"
+  Rscript "$script" "$@" 2> >(tee -a "$tmp" >&2)
+  code=$?
+  wait
+  if [ -d "$run_dir" ]; then mkdir -p "$run_dir/Error"; cat "$tmp" >> "$run_dir/Error/${step}_stderr.log"; rm -f "$tmp"
+  else echo "run_step: no run folder was created; stderr log kept at $tmp" >&2; fi
+  exit $code
+elif [ -n "$run_dir" ]; then
   mkdir -p "$run_dir/Error"
   log="$run_dir/Error/${step}_stderr.log"
   printf '\n==== %s %s %s\n' "$(date '+%F %T')" "$step" "$*" >> "$log"

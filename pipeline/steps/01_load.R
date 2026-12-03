@@ -6,6 +6,11 @@
 #   Rscript pipeline/steps/01_load.R --design=<xlsx> --data=<tsv> --prefix=<name> \
 #       [--outdir=$DPDP_DATA (default /home/user/Claude_Shiny/data)] [--overwrite]
 #       [--sp_fill=raw|background] [--sp_qvalue=0.01]
+#       DIA-NN: --data=<report.parquet> [--diann_qvalue=0.01] [--diann_pg_qvalue=0.01] [--fasta=<a.fasta,b.fasta>]
+#
+# DIA-NN 2.x reports (pipeline/diann.R) are converted to the Spectronaut precursor layout first (kept in Extra/), then loaded the
+# same way, so Parameters, every Filter option and the later steps run unchanged. Sample columns follow the design's Raw_Order.
+# FASTA files (for PG.Organisms) come from the DIA-NN command line in report.log.txt unless --fasta is given. Param search_engine.
 #
 # Spectronaut precursor exports (pipeline/spectronaut.R): raw and background-signal exports are accepted, imputed (global / run-wise)
 # exports are refused. The type is read from the run-wise EG.Qvalue columns (background = values present with q > sp_qvalue);
@@ -20,6 +25,7 @@ source(file.path(here, "..", "common.R"))
 source(file.path(here, "..", "review.R"))
 source(file.path(here, "..", "reviews", "01_load.R"))
 source(file.path(here, "..", "spectronaut.R"))
+source(file.path(here, "..", "diann.R"))
 
 args <- parse_args()
 need(args, c("design", "data", "prefix"))
@@ -29,7 +35,23 @@ outdir <- normalizePath(args$outdir %||% Sys.getenv("DPDP_DATA", "/home/user/Cla
 prefix <- args$prefix
 if (!grepl("^[A-Za-z0-9_.-]+$", prefix)) stop("Prefix may only contain letters, digits, _ . -")
 
-# --- 0. Spectronaut export type (before anything is written) ---------------
+# --- 0a. DIA-NN report: convert to the Spectronaut precursor layout (pipeline/diann.R) ---------------
+diann <- NULL
+data_input <- data_file   # as given (the DIA-NN report); data_file becomes the converted table
+if (diann_is_report(data_file)) {
+  design0 <- as.data.frame(readxl::read_excel(design_file))
+  conv <- diann_to_sp(data_file, design0, fasta = args$fasta,
+                      q = as.numeric(args$diann_qvalue %||% 0.01), pg_q = as.numeric(args$diann_pg_qvalue %||% 0.01))
+  diann <- conv$info
+  diann_tsv <- file.path(tempdir(), sub("\\.parquet$", "_spectronaut_layout.tsv", basename(data_file), ignore.case = TRUE))
+  data.table::fwrite(conv$table, diann_tsv, sep = "\t", na = "", quote = FALSE)
+  rm(conv)
+  cat(sprintf("DIA-NN report (%s): %s precursors, %s protein groups, %d runs in design order\n", diann$version %||% "version unknown",
+              format(diann$precursors, big.mark = ","), format(diann$protein_groups, big.mark = ","), length(diann$runs)))
+  data_file <- diann_tsv
+}
+
+# --- 0b. Spectronaut export type (before anything is written) ---------------
 sp_fill <- NULL
 if (!is.null(args$sp_fill) && !args$sp_fill %in% c("raw", "background")) stop("--sp_fill must be raw or background")
 hdr <- names(data.table::fread(data_file, sep = "\t", nrows = 0))
@@ -85,6 +107,14 @@ if (!is.null(sp_fill)) {
   params$sp_fill_mode <- sp_fill$mode; params$sp_fill_qvalue <- sp_fill$q_cut
   write_table_try("params", params, db_path)
 }
+if (!is.null(diann)) {
+  # keep the converted table with the run, and record where the data came from
+  invisible(file.copy(data_file, file.path(run_dir, "Extra", basename(data_file)), overwrite = TRUE))
+  params <- get_params(db_path)
+  params$search_engine <- "DIA-NN"; params$data_file <- basename(data_input)
+  params$diann_qvalue <- diann$q_value; params$diann_pg_qvalue <- diann$pg_q_value
+  write_table_try("params", params, db_path)
+}
 
 # --- Summary for Claude ------------------------------------------------------
 params <- get_params(db_path)
@@ -120,6 +150,7 @@ org <- if ("PG.Organisms" %in% names(df)) {
 warnings_out <- character(0)
 one <- names(which(table(design$Group) == 1))
 if (length(one)) warnings_out <- c(warnings_out, sprintf("STOP: group(s) with one sample: %s. The app's filter fails on a one-sample group (Shiny_Filter.R:274 drops to a vector). Merge it into another group or give it more samples in the sample sheet.", paste(one, collapse = ", ")))
+if (!is.null(diann)) warnings_out <- c(warnings_out, diann$notes)
 if (!is.null(sp_fill)) warnings_out <- c(warnings_out, sp_fill$notes)
 if (length(qcols) != nrow(design)) warnings_out <- c(warnings_out, sprintf("Design has %d samples but data has %d sample columns.", nrow(design), length(qcols)))
 if (!all(id_table$app_check)) warnings_out <- c(warnings_out, "Sample IDs do not match the data columns in Raw_Order.")
@@ -132,7 +163,7 @@ sd <- step_dir(run_dir, "01_load")
 summary <- list(
   step = "01_load",
   run_dir = run_dir, db_path = db_path,
-  inputs = list(design = design_file, data = data_file),
+  inputs = list(design = design_file, data = data_input),
   detected = list(data_source = params$data_source, raw_data_format = params$raw_data_format,
                   data_table_format = params$data_table_format, ptm = as.logical(params$ptm),
                   data_output = params$data_output),
@@ -146,6 +177,8 @@ summary <- list(
     has_isimputed = sp_fill$has_isimputed, declared = sp_fill$declared, values_present = sp_fill$values_present, gaps = sp_fill$gaps,
     filled = sp_fill$filled, measured = sp_fill$measured %||% sp_fill$values_present, identified_but_empty = sp_fill$identified_but_empty,
     filled_per_sample = if (!is.null(sp_fill$filled_per_sample)) as.list(setNames(as.integer(sp_fill$filled_per_sample), d$Label)) else NULL) else NULL,
+  search_engine = if (!is.null(diann)) "DIA-NN" else "Spectronaut",
+  diann = diann,
   missing_per_sample = as.list(missing),
   missing_fraction_per_sample = as.list(round(mf, 4)),
   organisms_top = if (!is.null(org)) as.list(head(org, 8)) else NULL,
@@ -154,7 +187,8 @@ summary <- list(
   tables = local({ con <- RSQLite::dbConnect(RSQLite::SQLite(), db_path); on.exit(RSQLite::dbDisconnect(con)); RSQLite::dbListTables(con) })
 )
 write_summary(summary, sd)
-log_decision(run_dir, "01_load", c(list(prefix = prefix, design = design_file, data = data_file),
+log_decision(run_dir, "01_load", c(list(prefix = prefix, design = design_file, data = data_input),
+  if (!is.null(diann)) list(search_engine = "DIA-NN", diann_qvalue = diann$q_value, diann_pg_qvalue = diann$pg_q_value),
   if (!is.null(sp_fill)) list(sp_fill_mode = sp_fill$mode, sp_fill_declared = sp_fill$declared, sp_qvalue = sp_fill$q_cut)))
 
 cat("\n==== Load complete ====\n")
