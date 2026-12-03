@@ -2,7 +2,10 @@
 # (the app's load_unknown_data_bg / precursor_to_precursor_bg), Parameters, every Filter option and the later steps run unchanged.
 #
 # Values: Precursor.Quantity where the run-specific precursor q-value (Q.Value) <= q and the run-specific protein group q-value
-# (PG.Q.Value) <= pg_q; anything else is missing (DIA-NN does not fill values, so the export loads as Spectronaut "raw").
+# (PG.Q.Value) <= pg_q, and the precursor and its protein group pass global_q across the experiment (Global.Q.Value,
+# Global.PG.Q.Value); anything else is missing (DIA-NN does not fill values, so the export loads as Spectronaut "raw").
+# Identity at 1% global with values at run q <= 0.05 (search with --qvalue 0.05) works like Spectronaut's default: in the 10658 test
+# most values DIA-NN drops at run q 1% were real signal just past the cutoff (PLAN.md).
 # Run-wise EG.Qvalue (= Q.Value) and EG.ApexRT (= RT) columns are written too: Load's fill check and the RT normalizations use them.
 #
 # Column mapping (Spectronaut <- DIA-NN):
@@ -76,9 +79,9 @@ diann_match_runs <- function(design, runs) {
 }
 
 # Returns list(table = data.frame in Spectronaut layout, info = list for the Load summary).
-diann_to_sp <- function(report, design, fasta = NULL, q = 0.01, pg_q = 0.01) {
+diann_to_sp <- function(report, design, fasta = NULL, q = 0.01, pg_q = 0.01, global_q = 0.01) {
   cols <- c("Run", "Precursor.Id", "Modified.Sequence", "Stripped.Sequence", "Precursor.Charge", "Protein.Ids", "Protein.Group",
-            "Protein.Names", "Genes", "Precursor.Quantity", "Q.Value", "PG.Q.Value", "RT")
+            "Protein.Names", "Genes", "Precursor.Quantity", "Q.Value", "PG.Q.Value", "Global.Q.Value", "Global.PG.Q.Value", "RT")
   d <- as.data.frame(arrow::read_parquet(report, col_select = dplyr::all_of(cols)))
   if (any(grepl("UniMod:21", d$Modified.Sequence, fixed = TRUE)))
     stop("This DIA-NN report has phospho (UniMod:21). PTM reports aren't supported yet: the app's PTM path needs Spectronaut's EG.PTMProbabilities.", call. = FALSE)
@@ -90,7 +93,9 @@ diann_to_sp <- function(report, design, fasta = NULL, q = 0.01, pg_q = 0.01) {
   # one row per precursor; protein assignment is global in DIA-NN
   pre <- d[!duplicated(d$Precursor.Id), c("Precursor.Id", "Modified.Sequence", "Stripped.Sequence", "Precursor.Charge",
                                           "Protein.Ids", "Protein.Group", "Protein.Names", "Genes")]
-  keep <- d$Q.Value <= q & d$PG.Q.Value <= pg_q & is.finite(d$Precursor.Quantity) & d$Precursor.Quantity > 0
+  keep <- d$Q.Value <= q & d$PG.Q.Value <= pg_q & d$Global.Q.Value <= global_q & d$Global.PG.Q.Value <= global_q &
+    is.finite(d$Precursor.Quantity) & d$Precursor.Quantity > 0
+  max_q <- max(d$Q.Value, na.rm = TRUE)
   wide <- function(v, sel = rep(TRUE, nrow(d))) {
     M <- matrix(NA_real_, nrow(pre), length(runs))
     i <- match(d$Precursor.Id[sel], pre$Precursor.Id); j <- match(d$Run[sel], runs)
@@ -143,11 +148,13 @@ diann_to_sp <- function(report, design, fasta = NULL, q = 0.01, pg_q = 0.01) {
   out <- out[order(out$PG.ProteinGroups, out$EG.PrecursorId), ]
 
   notes <- c(
-    sprintf("DIA-NN report converted to the Spectronaut precursor layout: Precursor.Quantity where Q.Value <= %s and PG.Q.Value <= %s.", q, pg_q),
+    sprintf("DIA-NN report converted to the Spectronaut precursor layout: Precursor.Quantity where run Q.Value <= %s and PG.Q.Value <= %s, global precursor and protein q <= %s.", q, pg_q, global_q),
+    if (q > max_q + 1e-9) sprintf("The report only goes up to run q %.3g (DIA-NN --qvalue), so --diann_qvalue=%s keeps nothing extra: search with --qvalue %s for that.", max_q, q, q),
     if (!length(ffiles)) "FASTA files not found (no --fasta and none in report.log.txt): PG.Organisms is empty, so organism-based normalization subsets won't work.",
     if (is.null(pdsc)) "report.protein_description.tsv not found: protein descriptions and peptide positions are empty.",
     if (length(unknown)) sprintf("Modifications without a Spectronaut name kept as [UniMod:n]: %s.", paste(unknown, collapse = ", ")))
   info <- list(report = normalizePath(report), version = diann_run_version(report), fasta = ffiles, q_value = q, pg_q_value = pg_q,
+               global_q_value = global_q, report_max_q = max_q,
                runs = runs, design_ids = m$ids, rows_in_report = nrow(d), precursors = nrow(out),
                values = sum(!is.na(Q)), dropped_by_qvalue = sum(!keep), precursors_without_values = sum(!has),
                protein_groups = length(groups), not_group_specific = sum(!specific), unknown_mods = unknown, notes = notes)

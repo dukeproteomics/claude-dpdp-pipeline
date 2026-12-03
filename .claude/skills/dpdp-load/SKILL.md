@@ -15,15 +15,17 @@ description: Step 1 of the DPDP proteomics pipeline (same as the Shiny app's Loa
 cd /home/user/Claude_Shiny
 Rscript pipeline/steps/01_load.R --design=<xlsx> --data=<report> --prefix=<prefix> [--outdir=data] [--overwrite] \
   [--sp_fill=raw|background] [--sp_qvalue=0.01] \
-  [--diann_qvalue=0.01] [--diann_pg_qvalue=0.01] [--fasta=<a.fasta,b.fasta>]   # DIA-NN only
+  [--diann_qvalue=0.01] [--diann_pg_qvalue=0.01] [--diann_global_qvalue=0.01] [--fasta=<a.fasta,b.fasta>]   # DIA-NN only
 ```
 - **New project folder:** `pipeline/run_step.sh pipeline/steps/01_load.R ...` works too (it keeps stderr in a temp file until Load
   has made the folder, then moves it to `Error/01_load_stderr.log`).
 - **DIA-NN report** (`report.parquet`, `pipeline/diann.R`, 2026-12-03). Load converts it to the Spectronaut precursor layout and then
   loads it the same way, so Parameters, **every Filter option** and the later steps run unchanged (they use only intensities,
   accessions and sequences). The converted table is kept in `Extra/`; param `search_engine = DIA-NN`.
-  - Value kept when the run-specific `Q.Value <= diann_qvalue` and `PG.Q.Value <= diann_pg_qvalue`; nothing is filled, so the export
-    type is always **raw**. Search with `--no-norm` (the pipeline normalizes).
+  - Value kept when the run-specific `Q.Value <= diann_qvalue` and `PG.Q.Value <= diann_pg_qvalue`, and `Global.Q.Value` and
+    `Global.PG.Q.Value <= diann_global_qvalue` (identity across the experiment, default 0.01); nothing is filled, so the export type is
+    always **raw**. Search with `--no-norm` (the pipeline normalizes). To keep values past run q 1% (like Spectronaut), search with
+    DIA-NN `--qvalue 0.05` and load with `--diann_qvalue=0.05 --diann_pg_qvalue=0.05` (global stays 0.01). 10658 test: PLAN.md.
   - Sample columns follow the design's `Raw_Order`: each design ID must match exactly one DIA-NN run (same rules as the sample ID
     check), and every run must be in the design. A run that failed in DIA-NN has no data: leave it out of the sample sheet.
   - Organisms come from the FASTA headers (`OS=`), FASTA paths from the DIA-NN command line in `report.log.txt`, or `--fasta`.

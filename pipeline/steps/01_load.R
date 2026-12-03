@@ -6,7 +6,8 @@
 #   Rscript pipeline/steps/01_load.R --design=<xlsx> --data=<tsv> --prefix=<name> \
 #       [--outdir=$DPDP_DATA (default /home/user/Claude_Shiny/data)] [--overwrite]
 #       [--sp_fill=raw|background] [--sp_qvalue=0.01]
-#       DIA-NN: --data=<report.parquet> [--diann_qvalue=0.01] [--diann_pg_qvalue=0.01] [--fasta=<a.fasta,b.fasta>]
+#       DIA-NN: --data=<report.parquet> [--diann_qvalue=0.01] [--diann_pg_qvalue=0.01] [--diann_global_qvalue=0.01] [--fasta=<a.fasta,b.fasta>]
+#       (run-level q for each value, run-level protein q, global precursor + protein q for identity)
 #
 # DIA-NN 2.x reports (pipeline/diann.R) are converted to the Spectronaut precursor layout first (kept in Extra/), then loaded the
 # same way, so Parameters, every Filter option and the later steps run unchanged. Sample columns follow the design's Raw_Order.
@@ -41,7 +42,8 @@ data_input <- data_file   # as given (the DIA-NN report); data_file becomes the 
 if (diann_is_report(data_file)) {
   design0 <- as.data.frame(readxl::read_excel(design_file))
   conv <- diann_to_sp(data_file, design0, fasta = args$fasta,
-                      q = as.numeric(args$diann_qvalue %||% 0.01), pg_q = as.numeric(args$diann_pg_qvalue %||% 0.01))
+                      q = as.numeric(args$diann_qvalue %||% 0.01), pg_q = as.numeric(args$diann_pg_qvalue %||% 0.01),
+                      global_q = as.numeric(args$diann_global_qvalue %||% 0.01))
   diann <- conv$info
   diann_tsv <- file.path(tempdir(), sub("\\.parquet$", "_spectronaut_layout.tsv", basename(data_file), ignore.case = TRUE))
   data.table::fwrite(conv$table, diann_tsv, sep = "\t", na = "", quote = FALSE)
@@ -112,7 +114,7 @@ if (!is.null(diann)) {
   invisible(file.copy(data_file, file.path(run_dir, "Extra", basename(data_file)), overwrite = TRUE))
   params <- get_params(db_path)
   params$search_engine <- "DIA-NN"; params$data_file <- basename(data_input)
-  params$diann_qvalue <- diann$q_value; params$diann_pg_qvalue <- diann$pg_q_value
+  params$diann_qvalue <- diann$q_value; params$diann_pg_qvalue <- diann$pg_q_value; params$diann_global_qvalue <- diann$global_q_value
   write_table_try("params", params, db_path)
 }
 
@@ -188,7 +190,7 @@ summary <- list(
 )
 write_summary(summary, sd)
 log_decision(run_dir, "01_load", c(list(prefix = prefix, design = design_file, data = data_input),
-  if (!is.null(diann)) list(search_engine = "DIA-NN", diann_qvalue = diann$q_value, diann_pg_qvalue = diann$pg_q_value),
+  if (!is.null(diann)) list(search_engine = "DIA-NN", diann_qvalue = diann$q_value, diann_pg_qvalue = diann$pg_q_value, diann_global_qvalue = diann$global_q_value),
   if (!is.null(sp_fill)) list(sp_fill_mode = sp_fill$mode, sp_fill_declared = sp_fill$declared, sp_qvalue = sp_fill$q_cut)))
 
 cat("\n==== Load complete ====\n")

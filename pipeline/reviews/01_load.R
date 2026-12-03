@@ -82,13 +82,13 @@ sp_fill_section <- function(f) {
 diann_section <- function(d) {
   tiles <- paste0('<div class="tiles">',
     sprintf('<div class="tile"><div class="v">%s</div><div class="l">search</div></div>', esc(d$version %||% "DIA-NN")),
-    sprintf('<div class="tile"><div class="v">%s</div><div class="l">values kept (q &le; %s, protein q &le; %s)</div></div>', fmt_n(d$values), d$q_value, d$pg_q_value),
+    sprintf('<div class="tile"><div class="v">%s</div><div class="l">values kept (run q &le; %s, protein q &le; %s, global q &le; %s)</div></div>', fmt_n(d$values), d$q_value, d$pg_q_value, d$global_q_value %||% "-"),
     sprintf('<div class="tile"><div class="v">%s</div><div class="l">precursors</div></div>', fmt_n(d$precursors)),
     sprintf('<div class="tile"><div class="v">%s</div><div class="l">protein groups</div></div>', fmt_n(d$protein_groups)),
     sprintf('<div class="tile"><div class="v">%s</div><div class="l">precursors not group-specific</div></div>', fmt_n(d$not_group_specific)), '</div>')
   runs <- data.frame(`Design ID` = esc(unlist(d$design_ids)), `DIA-NN run` = esc(unlist(d$runs)), check.names = FALSE)
   paste0('<section><h2>DIA-NN report</h2><p>Converted to the Spectronaut precursor layout so every later step runs unchanged. ',
-    'A value is kept when the run-specific precursor q-value and protein group q-value pass the cutoffs; DIA-NN does not fill values, ',
+    'A value is kept when the run-specific precursor and protein group q-values pass the cutoffs and the precursor and its protein pass the global q-value (identity across the experiment); DIA-NN does not fill values, ',
     'so every value is measured and empty values are filled by the pipeline&#39;s Impute step. The converted table is in Extra/.</p>', tiles,
     '<p class="note">Report: ', esc(d$report), '<br>FASTA: ', esc(paste(basename(unlist(d$fasta)), collapse = ", ")), '</p>',
     '<details><summary>Design ID to DIA-NN run</summary>', html_table(runs), '</details></section>')
