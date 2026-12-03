@@ -606,3 +606,18 @@ One Spectronaut analysis, one TSV, with per-run `EG.TotalQuantity`, `EG.Qvalue` 
 - Contaminants: **flag, don't remove** (user 2026-11-04). `pipeline/contaminants.R`; shown on the stats page, in the summary, and as a
   'Flagged proteins' Excel sheet. 11488: 7 of the 221 calls are human keratins, all higher in A (A has more keratin contamination).
   The 11488 Excel hasn't been regenerated yet (that needs 10c, which also remakes the protein plots).
+
+## Raw-file search with DIA-NN (side project, started 2026-12-02)
+- DIA-NN 2.7.0 Academia at `/home/user/tools/diann-2.7.0/` (reads Astral .raw on Linux with the system .NET 8). Library-free search:
+  trypsin, 2 missed cleavages, length 7-40, charge 2-4, fixed C CAM, variable M ox + protein N-term acetyl (max 2), 1% FDR, MBR,
+  `--no-norm`. FASTA: UniProt reviewed downloads in `data/fasta/` (Spectronaut's `.bgsfasta` can't be read).
+- Search outputs: `data/diann_11504/all9`, `data/diann_10658/all15` (scripts `run_all9.sh` / `run_all15.sh` next to them). 10658 raw file
+  `E20H50Y30_..._03.raw` is damaged (8.5 of 9.1 GB zeros); Spectronaut never used it either, so 14 shared runs.
+- **Load reads DIA-NN** (`pipeline/diann.R`, 2026-12-03): `report.parquet` is converted to the Spectronaut precursor layout (design order,
+  Q.Value and PG.Q.Value <= 0.01, organisms from FASTA), so every later step and every Filter option runs unchanged.
+- 10658 through the pipeline, same 14 runs and the settings of `10658_110426` (noise none, filter 2 / 50%, SL on human, perseus,
+  iq_maxlfq, adj p <= 0.05 and FC >= 1.5, 6 comparisons): runs `10658_diann_120326` and `10658_sn_raw_120326` (raw export, 14 runs).
+  Mean true calls / observed FDR / worst: Spectronaut raw 4,069 / 1.6% / 2.9%; DIA-NN 3,812 / 2.4% / 5.3%; Spectronaut background
+  (`10658_110426`, 15 runs) 4,057 / 1.5% / 1.9%. DIA-NN has about 10x more misaligned values (strong precursors reported in one replicate
+  and missing in the other two, mostly human); the likely cause of its extra false calls with perseus. Not yet tested: misaligned filter,
+  limpa imputation, DIA-NN q 0.05 rerun of the final step.
