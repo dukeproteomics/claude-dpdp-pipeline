@@ -621,3 +621,10 @@ One Spectronaut analysis, one TSV, with per-run `EG.TotalQuantity`, `EG.Qvalue` 
   (`10658_110426`, 15 runs) 4,057 / 1.5% / 1.9%. DIA-NN has about 10x more misaligned values (strong precursors reported in one replicate
   and missing in the other two, mostly human); the likely cause of its extra false calls with perseus. Not yet tested: misaligned filter,
   limpa imputation, DIA-NN q 0.05 rerun of the final step.
+- Variants (2026-12-03, same 14 runs, otherwise the settings of `10658_110426`). Mean true calls / observed FDR / worst:
+  misaligned filter on (dataset, 50%, mean + 0.5 SD): Spectronaut raw 4,069 / 1.5% / 1.9%, DIA-NN 3,806 / 2.3% / 4.5% (removed 506 vs
+  3,940 precursors); limpa (impute + rollup + dpcDE): Spectronaut raw 4,539 / 3.1% / 4.6%, DIA-NN 4,460 / 4.3% / 6.6%.
+- Why DIA-NN misaligns: second pass redone with the same MBR library reporting up to q 0.05 (`data/diann_10658/all14_q05`, 1 h 04 min).
+  Of the 13,358 missing values in DIA-NN's misaligned precursors, 26% pass 1% in the rerun, 26% have q 0.01-0.02, 20% 0.02-0.05, 28% are
+  not reported; recovered values are close to the measured replicate (median 0.83x). So most are real signal just past the run-level
+  1% cutoff. Next idea: precursor identity at 1% global / library q, values kept at run q <= 0.05 (like Spectronaut).
