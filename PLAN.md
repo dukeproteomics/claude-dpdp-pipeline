@@ -649,6 +649,10 @@ One Spectronaut analysis, one TSV, with per-run `EG.TotalQuantity`, `EG.Qvalue` 
   11504 end to end (throwaway run `11504_sstest`): page edits in headless Chrome -> save -> identical to the hand-made sheet -> Load OK.
 - Page decisions: field `sheet` (the whole table as JSON) may be up to 190,000 characters (review_server.py and web/server.py; other
   fields stay at 500). Load keeps `samplesheet/`, Step 0's page and its decisions, and needs no --overwrite when only Step 0 ran.
+- Orders (user, 2026-12-08): acquisition order is randomized and is not Raw_Order (= the report column position, how Load maps
+  rows). LIMS order = numerical ID order; spikes always alternate in ID order; replicates numbered in ID order. Rows: groups in
+  blocks (analyst can reorder groups), SPQC always last. A sample is injected once (only SPQC repeats): two runs block the save.
+  Test: `data/input/11488_shuffle_test/` (run columns shuffled) -> right sheet, Load + Parameters map every label to its own run (100%).
 - Later: fetch the export from the LIMS directly (needs the download endpoint, and the user's OK to log in); TIC/raw-file order
   when the report's run order is not the acquisition order; more exports to test group guessing.
 

@@ -6,6 +6,14 @@
 # Report: Spectronaut precursor export (.tsv; runs from the "[n] <run>.htrms.<field>" columns, in Load's column order) or a
 #   DIA-NN report.parquet (Run column).
 # The sheet Load reads: SampleList with Set, Raw_Order, Replicate, QC Spike Level, ID, Label, Group.
+#
+# Three orders (user, 2026-12-08):
+#   - Raw_Order: the run's column position in the report. Load and the app map each row to its data column with it. It is not
+#     the acquisition order (acquisition is randomized; Spectronaut often lists the runs in LIMS order, but not always).
+#   - ID order: the LIMS order (the sample owner's listing, in numerical ID order). Spike levels alternate in ID order (per
+#     sample: repeat injections keep their sample's level); replicates are numbered in ID order within each group.
+#   - Row order: how the analysis organizes the samples: groups in blocks (default group order = first appearance in ID order),
+#     ID order within a group, SPQC always last.
 
 SS_COLS <- c("Set", "Raw_Order", "Replicate", "QC Spike Level", "ID", "Label", "Group")
 SPQC_RE <- "spqc|pool|^qc$|^qc[ _-]"
@@ -94,15 +102,21 @@ ss_draft <- function(lims, runs, spike = c("standard", "none")) {
   rows$lims_name <- ifelse(is.na(li), "", s$Name[li])
   rows$lims_notes <- if ("Notes" %in% names(s)) ifelse(is.na(li), "", ifelse(is.na(s$Notes[li]), "", s$Notes[li])) else ""
   rows$spqc <- is_spqc
+  rows$lims_pos <- li                  # position in the LIMS list (NA: not in the order)
+  rows$sample <- rid                   # one sample, possibly injected more than once
+  rows$inj <- inj
+  o <- order(is.na(li), li, suppressWarnings(as.numeric(rid)), rid, inj)
+  rows$id_order <- NA_integer_; rows$id_order[o] <- seq_along(o)
   rows <- ss_number(rows)
   rows[["QC Spike Level"]] <- ss_spike(rows, spike)
+  rows <- ss_sort(rows)
   notes <- character(0)
   missing <- setdiff(sample_ids, rid)
   if (length(missing)) notes <- c(notes, sprintf("In the order but no run in the report: %s (a failed or skipped sample?)", paste(missing, collapse = ", ")))
   if (any(new_id)) notes <- c(notes, sprintf("Runs with an ID that is not in the order, taken as SPQC: %s. Check them.", paste(unique(rid[new_id]), collapse = ", ")))
   if (any(kind == "unknown")) notes <- c(notes, sprintf("Run names without an ID at the start (ID kept as the run name): %s", paste(runs[kind == "unknown"], collapse = ", ")))
   rep_inj <- unique(rid[!is_spqc & n_inj > 1])
-  if (length(rep_inj)) notes <- c(notes, sprintf("Samples injected more than once (each injection is its own row, ID_n): %s", paste(rep_inj, collapse = ", ")))
+  if (length(rep_inj)) notes <- c(notes, sprintf("A sample is injected once, but these have more than one run: %s. Check the run names (a mistyped ID, or an SPQC named with a sample ID?) or take the extra run out of the report.", paste(rep_inj, collapse = ", ")))
   if (!nzchar(pick)) notes <- c(notes, "The LIMS names and notes don't give groups: type the groups in the table (e.g. from the customer's email).")
   sp_norun <- setdiff(lims$spqc_ids, rid)
   if (length(sp_norun) && any(rows$spqc)) notes <- c(notes, sprintf("The order's spqc ID %s has no runs; the SPQC runs are named %s.", paste(sp_norun, collapse = ", "), paste(unique(rows$ID[rows$spqc]), collapse = ", ")))
@@ -112,21 +126,34 @@ ss_draft <- function(lims, runs, spike = c("standard", "none")) {
        group_from = pick, notes = notes)
 }
 
-# Replicate = 1..n within each group in Raw_Order; Label = Group_Replicate (SPQC_1, ...).
+# Replicate = 1..n within each group in ID order; Label = Group_Replicate (SPQC_1, ...).
 ss_number <- function(rows) {
-  o <- order(rows$Raw_Order); r <- rows[o, ]
+  o <- order(rows$id_order); r <- rows[o, ]
   r$Replicate <- ave(seq_len(nrow(r)), r$Group, FUN = seq_along)
   r$Label <- ifelse(nzchar(r$Group), paste0(r$Group, "_", r$Replicate), "")
   r$Replicate[!nzchar(r$Group)] <- NA
   rows[o, ] <- r; rows
 }
 
-# Lab standard casein layout: samples alternate 1, 2, 1, 2 ... in run order; SPQC 1.5. "none": 0 everywhere.
+# Lab standard casein layout (user, 2026-12-08): samples alternate 1, 2, 1, 2 ... in ID order (one level per sample, so a repeat
+# injection keeps its sample's level); SPQC 1.5. "none": 0 everywhere.
 ss_spike <- function(rows, spike) {
   if (spike == "none") return(rep(0, nrow(rows)))
-  out <- rep(1.5, nrow(rows)); s <- which(!rows$spqc); s <- s[order(rows$Raw_Order[s])]
-  out[s] <- rep_len(c(1, 2), length(s)); out
+  out <- rep(1.5, nrow(rows)); s <- which(!rows$spqc)
+  smp <- unique(rows$sample[s][order(rows$id_order[s])])
+  out[s] <- rep_len(c(1, 2), length(smp))[match(rows$sample[s], smp)]; out
 }
+
+# Row order: groups in blocks (group_order, default = first appearance in ID order), samples without a group next, SPQC last;
+# ID order within a group.
+ss_sort <- function(rows, group_order = NULL) {
+  g <- rows$Group; real <- nzchar(g) & g != "SPQC"
+  go <- c(group_order, unique(g[real][order(rows$id_order[real])]))
+  rows[order(g == "SPQC", !nzchar(g), match(g, unique(go)), rows$id_order), , drop = FALSE]
+}
+
+# Groups each in one block of rows and SPQC at the end?
+ss_blocks_ok <- function(g) !anyDuplicated(rle(g)$values) && (!any(g == "SPQC") || all(which(g == "SPQC") > max(c(0, which(g != "SPQC")))))
 
 # The checks Load makes, on a sheet before it is saved: returns a list of problems (empty = OK).
 ss_validate <- function(rows, runs) {
@@ -140,6 +167,12 @@ ss_validate <- function(rows, runs) {
   if (anyDuplicated(rows$ID)) p <- c(p, sprintf("Duplicate IDs: %s", paste(unique(rows$ID[duplicated(rows$ID)]), collapse = ", ")))
   lab <- rows$Label[nzchar(rows$Label)]
   if (anyDuplicated(lab)) p <- c(p, sprintf("Duplicate labels: %s", paste(unique(lab[duplicated(lab)]), collapse = ", ")))
+  if (!is.null(rows$sample)) {   # only SPQC is injected more than once (user, 2026-12-08)
+    smp <- rows$sample[rows$Group != "SPQC" & !is.na(rows$sample)]
+    twice <- unique(smp[duplicated(smp)])
+    if (length(twice)) p <- c(p, sprintf("Sample(s) with more than one run: %s. A sample is injected once: fix the run names or take the extra run out of the report (or set the group to SPQC if it is a pool).", paste(twice, collapse = ", ")))
+  }
+  if (!ss_blocks_ok(rows$Group)) p <- c(p, "Rows must keep each group together, with SPQC last (sort the sheet).")
   if (!setequal(rows$Raw_Order, seq_along(runs))) p <- c(p, "Raw_Order must be 1..n, once each.")
   if (any(is.na(suppressWarnings(as.numeric(rows[["QC Spike Level"]]))))) p <- c(p, "QC Spike Level must be a number in every row.")
   ok <- ss_id_matches(rows$ID, runs[as.integer(rows$Raw_Order)])
@@ -156,7 +189,7 @@ ss_id_matches <- function(ids, runs) mapply(function(id, run) {
 }, as.character(ids), runs, USE.NAMES = FALSE)
 
 ss_write <- function(rows, path) {
-  out <- rows[order(rows$Raw_Order), SS_COLS]
+  out <- rows[, SS_COLS]   # rows as they are: groups in blocks, SPQC last (Raw_Order points each row at its data column)
   out$Set <- as.integer(out$Set); out$Raw_Order <- as.integer(out$Raw_Order); out$Replicate <- as.integer(out$Replicate)
   out[["QC Spike Level"]] <- as.numeric(out[["QC Spike Level"]])
   dir.create(dirname(path), showWarnings = FALSE, recursive = TRUE)

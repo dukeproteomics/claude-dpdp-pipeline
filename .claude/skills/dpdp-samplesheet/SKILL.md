@@ -24,30 +24,41 @@ Rscript pipeline/steps/00_samplesheet.R --action=draft --lims=<order_export.xlsx
 It writes `data/<prefix>/samplesheet/` (a copy of the export), `steps/00_samplesheet/summary.json` and
 `review/00_samplesheet.html`. Open the page through the review server (skill `dpdp-run`) and start `wait_decision.py --step=00_samplesheet`.
 
+## Three orders (user, 2026-12-08)
+- **Raw_Order** = the run's column position in the report: how Load and the app find each row's data. Not editable. It is **not**
+  the acquisition (run) order, which is randomized; Spectronaut often lists the runs in LIMS order, but not always.
+- **ID order** = the LIMS order (how the sample owner listed them, numerical ID order). Spike levels and replicate numbers follow it.
+- **Row order** = how the analysis organizes the samples: each group in one block, SPQC always last.
+
 ## What the draft does
-- **One row per run**, in the report's order: `Raw_Order` = the run's position (Load matches samples to data columns this way; not editable).
-- **ID** from the run name: `ID152270_01_...` -> `152270`; repeat injections `ID152692_01/02/03` -> `152692_1/2/3`; text names
+- **One row per run**; rows sorted by group (group order = first appearance in ID order, or the analyst's order), ID order within
+  a group, SPQC last. `Raw_Order` points each row at its column, so the rows can be in any order.
+- **ID** from the run name: `ID152270_01_...` -> `152270`; SPQC injections `ID152692_01/02/03` -> `152692_1/2/3`; text names
   `spqc_01_...` -> `spqc_01` (kept as written: some scientists don't give the SPQC an ID).
 - **SPQC**: the order's `spqc` row, text run names with spqc/pool/qc, or a numeric ID not in the order (a pool given a new ID;
   flagged). Group `SPQC`, labels `SPQC_1..n`.
 - **Groups** from the LIMS `Name` or `Notes` column when it reads `<group>_<n>` / `<group><n>` (DMSO_1, A1, 9-14_51-1) or
   repeats (WT, WT, KO), with >= 2 groups of >= 2 samples. Only Name and Notes are used (not Solvent etc.). Otherwise groups are
   left empty. Group names are cleaned to letters, digits and `_` (9-14_51 -> 9_14_51).
-- **Replicate** 1..n within each group in run order; **Label** = `Group_Replicate`; **Set** = 1.
-- **QC Spike Level**: `standard` = the lab's casein layout (user, 2026-12-08): samples 1, 2, 1, 2 ... in run order, SPQC 1.5.
+- **Replicate** 1..n within each group in ID order; **Label** = `Group_Replicate`; **Set** = 1.
+- **QC Spike Level**: `standard` = the lab's casein layout (user, 2026-12-08): samples 1, 2, 1, 2 ... in **ID order**, SPQC 1.5.
   `none` = 0 everywhere (projects without the casein spike).
 - **Checks**: order / project numbers (file name vs export; the project number should be in the report and run names; if the
   order number is there instead they may be swapped in the export; prefix vs project), order samples without a run, runs not in the
-  order, repeat injections of samples. Ask the analyst to double-check the export when a number check fails.
+  order. **A sample is injected once** (only SPQC repeats; user, 2026-12-08): a sample with two runs blocks the save; the run
+  names have a mistyped ID, or the extra run must come out of the report. Ask the analyst to double-check the export when a number check fails.
 
 Tested on 11485, 11488, 11504, 11531 (2026-12-08) against the hand-made sheets: 11485 and 11488 identical; 11504 right
 groups, named 9_14_51 / 9_14_55 (the analyst used 51C / 55Ex from the customer); 11531 no groups in the LIMS (S1-S15, notes are
-mouse numbers): the analyst assigns CreNeg/CrePos x Biotin/NoBiotin by row range.
+mouse numbers): the analyst assigns CreNeg/CrePos x Biotin/NoBiotin by LIMS # range (done on the page: identical to the hand-made sheet).
+Runs out of ID order in the report: `data/input/11488_shuffle_test/` (the 11488 report with its run columns shuffled) -> same sheet
+as the hand-made one with Raw_Order pointing at the shuffled columns; Load and Parameters gave every label its own run's data.
 
 ## The page
 An editable table (ID, Group, Replicate, Label, QC Spike Level, Set) next to the run name and the LIMS name and notes, with tools:
-groups from a LIMS column, **Set group** for a range of rows, **Rename group**, QC spike layout, and Replicate/Label following
-Group (on by default; a label edited by hand is kept). Load's rules are checked as the analyst types (every row has a group, no
+groups from a LIMS column, **Set group** for a range of LIMS # (the sample's place in the LIMS list), **Rename group**, QC spike
+layout, Replicate/Label following Group (on by default; a label edited by hand is kept), and the **Group order** (arrows); the rows
+re-sort at once (groups together, SPQC last). Columns shown: Row, LIMS #, Report column (Raw_Order), run name, LIMS name and notes. Load's rules are checked as the analyst types (every row has a group, no
 one-sample group, unique IDs and labels, the ID matches its run); **Send to Claude** with "Save this sheet" is blocked until they pass.
 
 ## Decision -> command

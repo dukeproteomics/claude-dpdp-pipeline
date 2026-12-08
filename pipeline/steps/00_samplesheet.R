@@ -10,8 +10,10 @@
 #
 # draft: groups from the LIMS Name or Notes column when they follow "<group>_<n>" (or repeat), else left empty for the analyst;
 #   SPQC runs from the order's spqc row, from text run names (spqc_01_...) or from IDs that are not in the order (flagged);
-#   Raw_Order = the run's position in the report (Load's order); Replicate and Label (Group_n) numbered in run order;
-#   QC Spike Level = the lab's casein layout (samples 1, 2, 1, 2 ... in run order, SPQC 1.5) or --spike=none (0).
+#   Raw_Order = the run's column position in the report (how Load maps rows to data; not the acquisition order);
+#   Replicate and Label (Group_n) numbered in ID (LIMS) order; QC Spike Level = the lab's casein layout (samples 1, 2, 1, 2 ...
+#   in ID order, one level per sample, SPQC 1.5) or --spike=none (0). Rows: groups in blocks (first appearance in ID order,
+#   or the analyst's order on the page), ID order within a group, SPQC last.
 # save: the table from the page (field "sheet") or --sheet (JSON array of rows), else the draft as it is; checked with Load's rules
 #   (group per row, no one-sample group, unique IDs and labels, ID matches its run), then written to
 #   <run>/samplesheet/<project>_SampleList_<mmddyy>.xlsx. Load: --design=<that file> (Load keeps the samplesheet folder).
@@ -77,7 +79,7 @@ if (args$action == "draft") {
   cat(sprintf("Order %s, project %s (%s; PI %s): %d samples in the order, %d runs in the report\n", lims$order_id, lims$project,
               lims$customer, lims$pi, nrow(lims$samples), length(runs)))
   cat("Groups from:", if (nzchar(dr$group_from)) dr$group_from else "(none: the analyst types them)", "\n")
-  print(dr$rows[order(dr$rows$Raw_Order), c(SS_COLS, "lims_name")], row.names = FALSE)
+  print(dr$rows[, c(SS_COLS, "lims_name")], row.names = FALSE)
   for (x in c(checks, dr$notes)) cat("  - ", x, "\n", sep = "")
   if (length(summary$problems)) cat("Not ready to save:\n", paste0("  * ", summary$problems, collapse = "\n"), "\n")
   cat("Review page:", review_samplesheet(run_dir), "\n>>> Waiting for the analyst to edit and save the sheet on the page.\n")
@@ -105,6 +107,7 @@ if (args$action == "draft") {
     before <- rows
     for (k in setdiff(SS_COLS, "Raw_Order")) rows[[k]][i] <- ed[[k]]
     changed <- sum(vapply(setdiff(SS_COLS, "Raw_Order"), function(k) sum(as.character(before[[k]]) != as.character(rows[[k]]), na.rm = TRUE), 0))
+    rows <- rows[i, , drop = FALSE]   # the row order sent (groups in blocks, SPQC last)
   } else changed <- 0
   problems <- ss_validate(rows, runs)
   if (length(problems)) {
@@ -126,7 +129,7 @@ if (args$action == "draft") {
                                                decided_by = args$decided_by %||% "claude"),
                note = args$note %||% "", analyst = args$analyst)
   cat("Saved:", out, sprintf("(%d cells changed from the draft; %s)\n", changed, src))
-  print(rows[order(rows$Raw_Order), SS_COLS], row.names = FALSE)
+  print(rows[, SS_COLS], row.names = FALSE)
   cat("Review page:", review_samplesheet(run_dir), "\n")
   cat(sprintf(">>> Next: Load with --design=%s --prefix=%s\n", out, prefix))
 } else stop("--action must be draft or save")
