@@ -6,6 +6,9 @@
 #   Rscript pipeline/steps/00_samplesheet.R --action=draft --order=<PAMLIMS order ID> --data=<report .tsv|.parquet> \
 #       --prefix=<run prefix> [--outdir=$DPDP_DATA] [--spike=standard|none]
 #     or --lims=<order_<n>_sample_details.xlsx> (the LIMS Excel export) instead of --order.
+#     Neither: the order is found from the project number (from the report's run names and file name, or --project=<n>): the LIMS
+#     search for the number, keeping only orders whose project number matches (pipeline/pamlims.R). One match: used (shown on the
+#     page to confirm); several: the step stops and lists them (rerun with --order); none: give --order or --lims.
 #     Without --data: a LIMS-only preview (no report yet): the samples, guessed groups, replicates, labels and spike levels, and
 #     the group problems already visible; read-only, nothing to save. Run the draft with --data when the report is there.
 #   --order logs in to PAMLIMS with this account's login (tools/pamlims_credentials.R) and reads the order page (pipeline/pamlims.R);
@@ -43,14 +46,36 @@ sd <- step_dir(run_dir, "00_samplesheet")
 sfile <- file.path(sd, "summary.json")
 
 if (args$action == "draft") {
-  if (is.null(args$lims) == is.null(args$order)) stop("Give --order=<PAMLIMS order ID> or --lims=<export .xlsx> (one of them)", call. = FALSE)
+  if (!is.null(args$lims) && !is.null(args$order)) stop("Give --order or --lims, not both", call. = FALSE)
   preview <- is.null(args$data)
+  if (preview && is.null(args$lims) && is.null(args$order)) stop("A LIMS-only preview (no --data) needs --order=<order ID> or --lims=<export>", call. = FALSE)
   data_file <- if (preview) NA_character_ else abs_path(args$data)
+  runs <- if (preview) character(0) else ss_report_runs(data_file)
+  order_source <- if (!is.null(args$order)) "given (--order)" else if (!is.null(args$lims)) "LIMS export (--lims)" else NULL
+  session <- NULL
+  if (is.null(args$lims) && is.null(args$order)) {   # find the order from the project number
+    proj <- if (!is.null(args$project)) as.character(args$project) else ss_project_from_report(data_file, runs)
+    if (length(proj) != 1) stop(if (!length(proj)) "No project number in the report's run names or file name"
+      else paste("The report has more than one possible project number:", paste(proj, collapse = ", ")),
+      ": give --project=<project number> (or --order=<order ID>).", call. = FALSE)
+    session <- pamlims_session()
+    found <- tryCatch(pamlims_find_orders(proj, session), error = function(e) { session$close(); stop(e) })
+    hits <- attr(found, "hits")
+    cat(sprintf("Project %s: %d LIMS search hit(s) (%s), %d with project number %s\n", proj, length(hits), paste(hits, collapse = ", "), nrow(found), proj))
+    if (nrow(found) != 1) {
+      session$close()
+      if (nrow(found)) print(found, row.names = FALSE)
+      stop(if (!nrow(found)) sprintf("No LIMS order has project number %s: give --order=<order ID> or --lims=<export>.", proj)
+           else sprintf("Project %s has %d orders (listed above): rerun with --order=<the one to use>.", proj, nrow(found)), call. = FALSE)
+    }
+    args$order <- found$order_id
+    order_source <- sprintf("found from project %s (the only order with that project number; LIMS search hits: %s)", proj, paste(hits, collapse = ", "))
+  }
   spike <- args$spike %||% "standard"
   if (!spike %in% c("standard", "none")) stop("--spike must be standard or none")
   ss_dir <- file.path(run_dir, "samplesheet"); dir.create(ss_dir, showWarnings = FALSE, recursive = TRUE)
   if (!is.null(args$order)) {
-    lims <- pamlims_order(args$order)
+    lims <- tryCatch(pamlims_order(args$order, session), finally = if (!is.null(session)) session$close())
     lims_file <- file.path(ss_dir, sprintf("order_%s_samples.json", lims$order_id))   # what was read, as a record
     write_json(list(source = sprintf("%s/order?id=%s", PAMLIMS_URL, lims$order_id), read = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
                     order_id = lims$order_id, project = lims$project, customer = lims$customer, pi = lims$pi, label = lims$label,
@@ -61,7 +86,6 @@ if (args$action == "draft") {
     lims <- ss_read_lims(lims_file)
     invisible(file.copy(lims_file, file.path(ss_dir, basename(lims_file)), overwrite = TRUE))   # the export as it was used
   }
-  runs <- if (preview) character(0) else ss_report_runs(data_file)
   dr <- if (preview) ss_preview(lims, spike) else ss_draft(lims, runs, spike)
 
   # Order / project numbers: the export, the report and the prefix should agree (they are easy to mix up).
@@ -84,14 +108,14 @@ if (args$action == "draft") {
     checks <- c(checks, "This run is already loaded: saving a new sheet means Load again with --overwrite (the later steps start over).")
 
   summary <- list(step = "00_samplesheet", action = if (preview) "lims_preview" else "draft", run_dir = run_dir,
-    inputs = list(lims = lims_file, order = args$order, data = data_file),
+    inputs = list(lims = lims_file, order = args$order, order_source = order_source, data = data_file),
     lims = list(order_id = lims$order_id, project = lims$project, customer = lims$customer, pi = lims$pi, sheet = lims$sheet,
                 samples = nrow(lims$samples), spqc_ids = lims$spqc_ids,
                 columns = setdiff(names(lims$samples), "ID"), table = lims$samples),
     runs = runs, spike = spike, group_from = dr$group_from, candidates = dr$candidates,
     rows = dr$rows, notes = dr$notes, checks = checks, problems = if (preview) dr$problems else ss_validate(dr$rows, runs))
   write_summary(summary, sd)
-  log_decision(run_dir, "00_samplesheet", list(action = summary$action, lims = if (is.null(args$order)) lims_file else paste("PAMLIMS order page", lims$order_id), data = data_file, order_id = lims$order_id,
+  log_decision(run_dir, "00_samplesheet", list(action = summary$action, lims = if (is.null(args$order)) lims_file else paste("PAMLIMS order page", lims$order_id), order_source = order_source, data = data_file, order_id = lims$order_id,
                                                project = lims$project, group_from = dr$group_from, spike = spike), analyst = args$analyst)
   cat(sprintf("Order %s, project %s (%s; PI %s): %d samples in the order, %s\n", lims$order_id, lims$project,
               lims$customer, lims$pi, nrow(lims$samples), if (preview) "LIMS-only preview (no report yet)" else paste(length(runs), "runs in the report")))

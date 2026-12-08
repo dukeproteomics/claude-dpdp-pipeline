@@ -8,7 +8,11 @@
 # Checked 2026-12-08 against the Excel exports of orders 11503, 11548, 11528, 11550: same IDs in the same order, names, notes,
 # solvent, volume, pH, project, customer and PI (principalInvestigator = the order's PI; principalInvestigators = all the
 # customer's PIs). The Excel button's endpoints (write_/send_sample_details_spreadsheet_for_user) are not called.
-# Nothing is written but the cookie jar (a temp file, deleted); the password is never printed or logged.
+# Finding the order from a project number (pamlims_find_orders): the site's search (GET /search?query=<project>&within=["Orders"],
+# the Query page) is a keyword search, so its hits include other orders that mention the number (e.g. order #11488 belongs to
+# project 11470); each hit's order page is read and only orders whose projectNumber equals the project are kept. Checked
+# 2026-12-08 on projects 11485, 11488, 11504, 11531, 11625: one match each, the right order.
+# Nothing is written but the cookie jar (a temp file, deleted when the session ends); the password is never printed or logged.
 
 PAMLIMS_URL <- "https://staff.pamlims.net"
 # page sample keys -> the export's column names
@@ -23,32 +27,73 @@ pamlims_unwrap <- function(v) {
   v
 }
 
-pamlims_order <- function(order_id) {
-  order_id <- as.character(order_id)
-  if (!grepl("^[0-9]+$", order_id)) stop("The order ID must be a number (got '", order_id, "')", call. = FALSE)
+# A logged-in session: list(get = function(path, query) -> HTML, close = function()).
+pamlims_session <- function() {
   cp <- pamlims_cred_path()
   if (!file.exists(cp)) stop("No PAMLIMS login for this account (", cp, "). Make it in a terminal: Rscript tools/pamlims_credentials.R", call. = FALSE)
   cr <- tryCatch(readRDS(cp), error = function(e) stop("Cannot read the PAMLIMS login file ", cp, ": ", conditionMessage(e), call. = FALSE))
   if (!nzchar(cr$email %||% "") || !nzchar(cr$password %||% "")) stop("The PAMLIMS login file has no email or password: run tools/pamlims_credentials.R again", call. = FALSE)
-  jar <- tempfile(fileext = ".cookies"); on.exit(unlink(jar), add = TRUE)
+  jar <- tempfile(fileext = ".cookies")
   login <- httr2::request(PAMLIMS_URL) |> httr2::req_url_path("log_in_for_visitor") |> httr2::req_cookie_preserve(jar) |>
     httr2::req_body_json(list(email_address = cr$email, password = cr$password)) |> httr2::req_timeout(30) |>
     httr2::req_error(is_error = function(r) FALSE) |> httr2::req_perform()
   rm(cr)
-  if (httr2::resp_status(login) >= 400) stop("PAMLIMS login failed (HTTP ", httr2::resp_status(login), "): check the login with tools/pamlims_credentials.R", call. = FALSE)
-  page <- httr2::request(PAMLIMS_URL) |> httr2::req_url_path("order") |> httr2::req_url_query(id = order_id) |>
-    httr2::req_cookie_preserve(jar) |> httr2::req_timeout(30) |> httr2::req_error(is_error = function(r) FALSE) |> httr2::req_perform()
-  if (httr2::resp_status(page) >= 400) stop("PAMLIMS order ", order_id, ": HTTP ", httr2::resp_status(page), call. = FALSE)
-  html <- httr2::resp_body_string(page, encoding = "UTF-8")
-  d <- pamlims_parse_order(html)
+  if (httr2::resp_status(login) >= 400) { unlink(jar); stop("PAMLIMS login failed (HTTP ", httr2::resp_status(login), "): check the login with tools/pamlims_credentials.R", call. = FALSE) }
+  get <- function(path, query = list()) {
+    r <- httr2::request(PAMLIMS_URL) |> httr2::req_url_path(path) |> httr2::req_url_query(!!!query) |> httr2::req_cookie_preserve(jar) |>
+      httr2::req_timeout(30) |> httr2::req_error(is_error = function(r) FALSE) |> httr2::req_perform()
+    if (httr2::resp_status(r) >= 400) stop("PAMLIMS /", path, ": HTTP ", httr2::resp_status(r), call. = FALSE)
+    httr2::resp_body_string(r, encoding = "UTF-8")
+  }
+  list(get = get, close = function() unlink(jar))
+}
+
+pamlims_order <- function(order_id, session = NULL) {
+  order_id <- as.character(order_id)
+  if (!grepl("^[0-9]+$", order_id)) stop("The order ID must be a number (got '", order_id, "')", call. = FALSE)
+  if (is.null(session)) { session <- pamlims_session(); on.exit(session$close(), add = TRUE) }
+  d <- pamlims_parse_order(session$get("order", list(id = order_id)))
   if (is.null(d)) stop("PAMLIMS order ", order_id, ": the page has no order data. Not logged in, no access to this order, or the LIMS page changed (pipeline/pamlims.R).", call. = FALSE)
   if (!identical(as.character(d$id), order_id)) stop("PAMLIMS returned order ", d$id, " for order ", order_id, call. = FALSE)
   pamlims_to_lims(d)
 }
 
+# The orders of a project: search hits whose order page has this projectNumber. Returns a data.frame (one row per matching order)
+# with attribute "hits" (all search hits).
+pamlims_find_orders <- function(project, session = NULL) {
+  project <- as.character(project)
+  if (!grepl("^[0-9]+$", project)) stop("The project number must be a number (got '", project, "')", call. = FALSE)
+  if (is.null(session)) { session <- pamlims_session(); on.exit(session$close(), add = TRUE) }
+  hits <- character(0); page <- 1
+  repeat {   # the search is paged
+    sp <- pamlims_component(session$get("search", list(query = project, within = '["Orders"]', page = page)), "SearchPageContent")
+    if (is.null(sp)) stop("PAMLIMS search: the page has no results data (the LIMS page changed? pipeline/pamlims.R)", call. = FALSE)
+    res <- Filter(function(r) identical(pamlims_unwrap(r$manifestType), "Order"), sp$pageResults %||% list())
+    hits <- unique(c(hits, vapply(res, function(r) as.character(r$manifestId), "")))
+    if (!length(sp$pageResults) || length(hits) >= (sp$resultCount %||% 0) || page >= 20) break
+    page <- page + 1
+  }
+  rows <- lapply(hits, function(o) {
+    d <- pamlims_parse_order(session$get("order", list(id = o)))
+    if (is.null(d) || !identical(as.character(d$projectNumber %||% ""), project)) return(NULL)
+    pi <- d$principalInvestigator$name %||% if (isTRUE(d$customerIsPrincipalInvestigator)) d$customerName else NA_character_
+    data.frame(order_id = as.character(d$id), project = project, status = pamlims_unwrap(d$status %||% NA_character_),
+               customer = pamlims_unwrap(d$customerName %||% NA_character_), pi = pamlims_unwrap(pi), label = pamlims_unwrap(d$label %||% NA_character_),
+               samples = length(d$samples), submitted = substr(pamlims_unwrap(d$submittedAt %||% ""), 1, 10), stringsAsFactors = FALSE)
+  })
+  out <- do.call(rbind, Filter(Negate(is.null), rows))
+  if (is.null(out)) out <- data.frame(order_id = character(0), project = character(0), status = character(0), customer = character(0),
+                                      pi = character(0), label = character(0), samples = integer(0), submitted = character(0))
+  attr(out, "hits") <- hits
+  out
+}
+
 # The OrderPageContent JSON from the page's HTML (NULL if it isn't there).
-pamlims_parse_order <- function(html) {
-  m <- regmatches(html, regexec('instantiateEntryComponent\\("OrderPageContent", "((?:[^"\\\\]|\\\\.)*)"', html, perl = TRUE))[[1]]
+pamlims_parse_order <- function(html) pamlims_component(html, "OrderPageContent")
+
+# A page component's JSON (vuetilities.instantiateEntryComponent("<name>", "<json>")), NULL if it isn't there.
+pamlims_component <- function(html, name) {
+  m <- regmatches(html, regexec(sprintf('instantiateEntryComponent\\("%s", "((?:[^"\\\\]|\\\\.)*)"', name), html, perl = TRUE))[[1]]
   if (length(m) < 2) return(NULL)
   lit <- gsub("\\\\'", "'", m[2])                       # a JS string literal: \' is not a JSON escape
   txt <- tryCatch(jsonlite::fromJSON(paste0('"', lit, '"')), error = function(e) NULL)
@@ -58,7 +103,7 @@ pamlims_parse_order <- function(html) {
 
 pamlims_to_lims <- function(d) {
   sm <- d$samples
-  if (!length(sm)) stop("PAMLIMS order ", d$id, " has no samples yet", call. = FALSE)
+  if (!length(sm)) stop("PAMLIMS order ", d$id, " (project ", d$projectNumber %||% "?", ") has no samples in the LIMS: use --lims=<export> or make the sheet by hand.", call. = FALSE)
   sm <- sm[order(vapply(sm, function(x) as.numeric(x$indexInOrder %||% NA), 0))]
   keys <- intersect(names(PAMLIMS_COLS), unique(unlist(lapply(sm, names))))
   t <- as.data.frame(lapply(setNames(keys, PAMLIMS_COLS[keys]), function(k)

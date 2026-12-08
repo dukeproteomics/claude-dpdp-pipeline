@@ -9,7 +9,13 @@ The draft is a first pass. **The analyst checks it and fixes it on the page.** G
 not from the LIMS: never present the draft's groups as final.
 
 ## Inputs
-- **PAMLIMS order ID** (preferred, `--order=11630`): the step logs in to PAMLIMS and reads the order's sample list from the order
+- **Nothing but the report** (default): the step reads the project number from the run names and the report file name
+  (`..._OA10034_11488_103026`; `--project=<n>` if it can't), searches the LIMS for it, and keeps only the orders whose
+  project number matches (the search also finds e.g. order #11488, which is project 11470). One match: used, and the page asks
+  the analyst to confirm it (customer, PI, samples). Several: the step stops and lists them; ask the analyst which, then rerun
+  with `--order`. None, or an order with no samples: ask for the order ID or the Excel export.
+  Checked 2026-12-08: 11485 -> 11503, 11488 -> 11548, 11504 -> 11528, 11531 -> 11550, 11625 -> 11630; 10658 -> order 10699 (no samples).
+- **PAMLIMS order ID** (`--order=11630`, when known or to choose among several): the step logs in to PAMLIMS and reads the order's sample list from the order
   page (`pipeline/pamlims.R`). Needs this account's login file `~/.pamlims_credentials.rds` (or `$DPDP_PAMLIMS_CREDENTIALS`): if it
   is missing, ask the analyst to run `Rscript tools/pamlims_credentials.R` **in their own terminal** (it asks for the password
   hidden; never ask for the password in the chat). The app's file (`PAMLIMS_LOGIN_PATH`) belongs to the app's account: don't use it.
@@ -27,8 +33,8 @@ number: the page shows both, and the step checks the project number against the 
 ## Run
 ```
 cd /home/user/Claude_Shiny
-Rscript pipeline/steps/00_samplesheet.R --action=draft --order=<order ID> --data=<report> --prefix=<prefix> [--spike=standard|none]
-#   or --lims=<order_export.xlsx> instead of --order
+Rscript pipeline/steps/00_samplesheet.R --action=draft --data=<report> --prefix=<prefix> [--spike=standard|none]
+#   + --order=<order ID> or --lims=<order_export.xlsx> to give the order instead of finding it; --project=<n> to override the number
 ```
 **No report yet?** Leave out `--data`: a **LIMS-only preview** (read-only page) shows the samples in ID order, the guessed groups,
 replicates, labels and spike levels, and the group problems already visible (no groups, one-sample groups, no spqc row). No run

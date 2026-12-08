@@ -48,6 +48,18 @@ ss_report_runs <- function(path) {
   unique(sub("^\\[[0-9]+\\] *", "", sub("\\.(htrms|raw|d|wiff)\\..*$|\\.(EG|PG)\\..*$", "", q)))
 }
 
+# Project number from the report: a 4-5 digit "_"-separated token that is in every run name (ID152270_01_SPD30_OA10034_11504_092226
+# -> 11504; dates are 6 digits) and/or in the report file name (20261106_092549_11504_Uezu_092426_Report.tsv). Returns the
+# candidates: one = found; none or several = ask the analyst (--project).
+ss_project_from_report <- function(data_file, runs) {
+  tok <- function(x) { t <- strsplit(x, "[_.]")[[1]]; unique(t[grepl("^[0-9]{4,5}$", t)]) }
+  in_runs <- if (length(runs)) Reduce(intersect, lapply(sub("^ID", "", runs), tok)) else character(0)
+  in_runs <- setdiff(in_runs, vapply(lapply(runs, ss_parse_run), function(p) p$id %||% "", ""))   # not a sample ID
+  in_file <- tok(sub("\\.[A-Za-z]+$", "", basename(data_file)))
+  both <- intersect(in_runs, in_file)
+  if (length(both)) both else if (length(in_runs)) in_runs else in_file
+}
+
 # ID152270_01_SPD30_... -> id 152270, injection 1. spqc_01_SPD30_... -> text id "spqc_01" (kept as written), injection 1.
 ss_parse_run <- function(run) {
   m <- regmatches(run, regexec("^(?:ID)?([0-9]{4,})_([0-9]+)(?:_|$)", run, ignore.case = TRUE, perl = TRUE))[[1]]

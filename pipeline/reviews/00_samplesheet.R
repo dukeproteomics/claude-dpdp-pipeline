@@ -13,7 +13,9 @@ review_samplesheet <- function(run_dir) {
     sprintf('<div class="tile"><div class="v">%s</div><div class="l">principal investigator</div></div>', esc(L$pi %||% "?")),
     sprintf('<div class="tile"><div class="v">%s / %s</div><div class="l">samples in the order / runs in the report</div></div>', L$samples, length(summ$runs)),
     '</div>')
-  msgs <- c(unlist(summ$checks), unlist(summ$notes))
+  msgs <- c(if (!is.null(summ$inputs$order_source) && grepl("^found", summ$inputs$order_source))
+              sprintf("Order %s was %s. Check the customer, PI and samples below: is this the right order?", summ$inputs$order, summ$inputs$order_source),
+            unlist(summ$checks), unlist(summ$notes))
   gf <- summ$group_from %||% ""
   intro <- if (preview) paste0('<p><b>LIMS-only preview: no report yet.</b> This is the sheet as the LIMS order gives it: samples in ID order, ',
       if (nzchar(gf)) sprintf('groups from the LIMS <b>%s</b> column, ', esc(gf)) else '<b>no groups from the LIMS names or notes</b>, ',

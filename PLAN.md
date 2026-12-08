@@ -663,6 +663,9 @@ One Spectronaut analysis, one TSV, with per-run `EG.TotalQuantity`, `EG.Qvalue` 
   (the step then stops with a clear message).
 - LIMS-only preview (2026-12-08): Step 0 without --data shows the order's samples, guessed groups and spikes before the report
   exists (first use: order 11630 = project 11625, 3 samples DMSO / bNF 5 uM / bNF 10 uM, no groups, no spqc row; customer is the PI).
+- Order from the project (2026-12-08): Step 0 without --order/--lims reads the project number from the run names / report name,
+  uses the LIMS search (GET /search?query=<n>&within=["Orders"]) and keeps the hits whose order page has that projectNumber.
+  5 of 5 projects found the right order; the search also returns order #<project> (a different project), removed by the check.
 - Later: TIC/raw-file order
   when the report's run order is not the acquisition order; more exports to test group guessing.
 
