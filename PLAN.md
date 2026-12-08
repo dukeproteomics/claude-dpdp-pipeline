@@ -661,6 +661,8 @@ One Spectronaut analysis, one TSV, with per-run `EG.TotalQuantity`, `EG.Qvalue` 
   `~/.pamlims_credentials.rds` (tools/pamlims_credentials.R, mode 600); greg's /etc/secrets file is not readable by `user` and is
   left alone. Web app: each server account needs its own file. Page data is not an official API: a LIMS update may break it
   (the step then stops with a clear message).
+- LIMS-only preview (2026-12-08): Step 0 without --data shows the order's samples, guessed groups and spikes before the report
+  exists (first use: order 11630 = project 11625, 3 samples DMSO / bNF 5 uM / bNF 10 uM, no groups, no spqc row; customer is the PI).
 - Later: TIC/raw-file order
   when the report's run order is not the acquisition order; more exports to test group guessing.
 

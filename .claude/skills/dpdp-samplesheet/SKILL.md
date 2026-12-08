@@ -30,6 +30,10 @@ cd /home/user/Claude_Shiny
 Rscript pipeline/steps/00_samplesheet.R --action=draft --order=<order ID> --data=<report> --prefix=<prefix> [--spike=standard|none]
 #   or --lims=<order_export.xlsx> instead of --order
 ```
+**No report yet?** Leave out `--data`: a **LIMS-only preview** (read-only page) shows the samples in ID order, the guessed groups,
+replicates, labels and spike levels, and the group problems already visible (no groups, one-sample groups, no spqc row). No run
+IDs, SPQC injections or Raw_Order, and nothing to save: run the draft with `--data` when the report is in data/input (same prefix).
+
 It writes `data/<prefix>/samplesheet/` (a copy of the export), `steps/00_samplesheet/summary.json` and
 `review/00_samplesheet.html`. Open the page through the review server (skill `dpdp-run`) and start `wait_decision.py --step=00_samplesheet`.
 

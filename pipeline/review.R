@@ -206,6 +206,9 @@ decision_spec <- function(step, variant, p, run_dir = NULL) {
       global = list(fld("sheet", "", "hidden")),
       choices = list(ch("save", "Save this sheet and go on to Load"),
                      ch("other", "Something else (a question, or a change the table can&apos;t make)", list(fld("request", "What?"))))),
+    "00_samplesheet:preview" = list(q = "preview only (no report yet)", nxt = "the sample sheet draft, when the report is in data/input",
+      help = "This is a preview from the LIMS order. Ask Claude here, or in the Claude window, e.g. which groups the samples belong to.",
+      choices = list(ch("other", "Something else", list(fld("request", "What?"))))),
     "01_load" = list(q = "Does the design match the data?", nxt = "Step 3 - Parameters", choices = list(
       ch("accept", "Yes, continue"), ch("fix", "No, fix the sample sheet", list(fld("problem", "What is wrong?"))))),
     "03_parameters" = list(q = "set the Parameters below, Run, then Accept", nxt = "Step 4 - Noise",

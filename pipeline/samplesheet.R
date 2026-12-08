@@ -126,6 +126,20 @@ ss_draft <- function(lims, runs, spike = c("standard", "none")) {
        group_from = pick, notes = notes)
 }
 
+# LIMS-only preview (no report yet): one row per LIMS sample in ID order, as if each had one run (SPQC: one row; its
+# injections are only known from the report). Raw_Order and run names are left empty; only group problems are reported.
+ss_preview <- function(lims, spike = "standard") {
+  ids <- lims$samples$ID
+  fake <- paste0(ifelse(grepl("^[0-9]{4,}$", ids), paste0("ID", ids), ids), "_01_lims_preview")
+  dr <- ss_draft(lims, fake, spike)
+  probs <- ss_validate(dr$rows, fake)
+  dr$problems <- grep("^(No group|Groups with one|Group names|Duplicate labels)", probs, value = TRUE)
+  dr$rows$Raw_Order <- NA_integer_; dr$rows$run <- ""
+  dr$notes <- c(dr$notes, if (length(lims$spqc_ids)) sprintf("SPQC %s: one row here; the report gives its injections (%s_1, %s_2 ...).", paste(lims$spqc_ids, collapse = ", "), lims$spqc_ids[1], lims$spqc_ids[1])
+                         else "The order has no spqc row: an SPQC is usually added (check with the lab).")
+  dr
+}
+
 # Replicate = 1..n within each group in ID order; Label = Group_Replicate (SPQC_1, ...).
 ss_number <- function(rows) {
   o <- order(rows$id_order); r <- rows[o, ]

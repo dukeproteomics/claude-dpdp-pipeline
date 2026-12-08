@@ -6,6 +6,8 @@
 #   Rscript pipeline/steps/00_samplesheet.R --action=draft --order=<PAMLIMS order ID> --data=<report .tsv|.parquet> \
 #       --prefix=<run prefix> [--outdir=$DPDP_DATA] [--spike=standard|none]
 #     or --lims=<order_<n>_sample_details.xlsx> (the LIMS Excel export) instead of --order.
+#     Without --data: a LIMS-only preview (no report yet): the samples, guessed groups, replicates, labels and spike levels, and
+#     the group problems already visible; read-only, nothing to save. Run the draft with --data when the report is there.
 #   --order logs in to PAMLIMS with this account's login (tools/pamlims_credentials.R) and reads the order page (pipeline/pamlims.R);
 #   the sample list read is kept as <run>/samplesheet/order_<n>_samples.json.
 #   Rscript pipeline/steps/00_samplesheet.R --action=save --prefix=<run prefix> [--from_page | --sheet=<rows.json>] \
@@ -41,9 +43,9 @@ sd <- step_dir(run_dir, "00_samplesheet")
 sfile <- file.path(sd, "summary.json")
 
 if (args$action == "draft") {
-  need(args, "data")
   if (is.null(args$lims) == is.null(args$order)) stop("Give --order=<PAMLIMS order ID> or --lims=<export .xlsx> (one of them)", call. = FALSE)
-  data_file <- abs_path(args$data)
+  preview <- is.null(args$data)
+  data_file <- if (preview) NA_character_ else abs_path(args$data)
   spike <- args$spike %||% "standard"
   if (!spike %in% c("standard", "none")) stop("--spike must be standard or none")
   ss_dir <- file.path(run_dir, "samplesheet"); dir.create(ss_dir, showWarnings = FALSE, recursive = TRUE)
@@ -59,8 +61,8 @@ if (args$action == "draft") {
     lims <- ss_read_lims(lims_file)
     invisible(file.copy(lims_file, file.path(ss_dir, basename(lims_file)), overwrite = TRUE))   # the export as it was used
   }
-  runs <- ss_report_runs(data_file)
-  dr <- ss_draft(lims, runs, spike)
+  runs <- if (preview) character(0) else ss_report_runs(data_file)
+  dr <- if (preview) ss_preview(lims, spike) else ss_draft(lims, runs, spike)
 
   # Order / project numbers: the export, the report and the prefix should agree (they are easy to mix up).
   checks <- character(0)
@@ -68,7 +70,7 @@ if (args$action == "draft") {
   if (grepl("^order_[0-9]+", basename(lims_file)) && !identical(fo, lims$order_id))
     checks <- c(checks, sprintf("The file name says order %s but the export says Order ID %s.", fo, lims$order_id))
   in_name <- function(n, x) !is.na(n) && grepl(paste0("(^|[^0-9])", n, "([^0-9]|$)"), x)
-  where <- c(report = basename(data_file), runs = paste(runs, collapse = " "))
+  where <- if (preview) character(0) else c(report = basename(data_file), runs = paste(runs, collapse = " "))
   for (w in names(where)) {
     if (!in_name(lims$project, where[[w]]) && in_name(lims$order_id, where[[w]]))
       checks <- c(checks, sprintf("The %s name%s has the order number %s, not the project number %s: are they swapped in the export?", w, if (w == "runs") "s" else "", lims$order_id, lims$project))
@@ -81,27 +83,31 @@ if (args$action == "draft") {
   if (file.exists(file.path(run_dir, paste0(prefix, ".db"))))
     checks <- c(checks, "This run is already loaded: saving a new sheet means Load again with --overwrite (the later steps start over).")
 
-  summary <- list(step = "00_samplesheet", action = "draft", run_dir = run_dir,
+  summary <- list(step = "00_samplesheet", action = if (preview) "lims_preview" else "draft", run_dir = run_dir,
     inputs = list(lims = lims_file, order = args$order, data = data_file),
     lims = list(order_id = lims$order_id, project = lims$project, customer = lims$customer, pi = lims$pi, sheet = lims$sheet,
                 samples = nrow(lims$samples), spqc_ids = lims$spqc_ids,
                 columns = setdiff(names(lims$samples), "ID"), table = lims$samples),
     runs = runs, spike = spike, group_from = dr$group_from, candidates = dr$candidates,
-    rows = dr$rows, notes = dr$notes, checks = checks, problems = ss_validate(dr$rows, runs))
+    rows = dr$rows, notes = dr$notes, checks = checks, problems = if (preview) dr$problems else ss_validate(dr$rows, runs))
   write_summary(summary, sd)
-  log_decision(run_dir, "00_samplesheet", list(action = "draft", lims = if (is.null(args$order)) lims_file else paste("PAMLIMS order page", lims$order_id), data = data_file, order_id = lims$order_id,
+  log_decision(run_dir, "00_samplesheet", list(action = summary$action, lims = if (is.null(args$order)) lims_file else paste("PAMLIMS order page", lims$order_id), data = data_file, order_id = lims$order_id,
                                                project = lims$project, group_from = dr$group_from, spike = spike), analyst = args$analyst)
-  cat(sprintf("Order %s, project %s (%s; PI %s): %d samples in the order, %d runs in the report\n", lims$order_id, lims$project,
-              lims$customer, lims$pi, nrow(lims$samples), length(runs)))
+  cat(sprintf("Order %s, project %s (%s; PI %s): %d samples in the order, %s\n", lims$order_id, lims$project,
+              lims$customer, lims$pi, nrow(lims$samples), if (preview) "LIMS-only preview (no report yet)" else paste(length(runs), "runs in the report")))
   cat("Groups from:", if (nzchar(dr$group_from)) dr$group_from else "(none: the analyst types them)", "\n")
   print(dr$rows[, c(SS_COLS, "lims_name")], row.names = FALSE)
   for (x in c(checks, dr$notes)) cat("  - ", x, "\n", sep = "")
-  if (length(summary$problems)) cat("Not ready to save:\n", paste0("  * ", summary$problems, collapse = "\n"), "\n")
-  cat("Review page:", review_samplesheet(run_dir), "\n>>> Waiting for the analyst to edit and save the sheet on the page.\n")
+  if (length(summary$problems)) cat(if (preview) "Already visible:\n" else "Not ready to save:\n", paste0("  * ", summary$problems, collapse = "\n"), "\n")
+  cat("Review page:", review_samplesheet(run_dir), "\n")
+  cat(if (preview) sprintf(">>> Preview only. When the report is in data/input, run the draft: --action=draft %s --data=<report> --prefix=%s\n",
+                           if (!is.null(args$order)) paste0("--order=", args$order) else paste0("--lims=", args$lims), prefix)
+      else ">>> Waiting for the analyst to edit and save the sheet on the page.\n")
 
 } else if (args$action == "save") {
   if (!file.exists(sfile)) stop("No draft for ", prefix, ": run --action=draft first.", call. = FALSE)
   summ <- fromJSON(sfile, simplifyVector = TRUE)
+  if (identical(summ$action, "lims_preview")) stop("This is a LIMS-only preview: run --action=draft with --data=<report> first, then save.", call. = FALSE)
   runs <- summ$runs
   rows <- as.data.frame(summ$rows, check.names = FALSE)
   src <- "draft as it is"

@@ -4,7 +4,7 @@
 
 review_samplesheet <- function(run_dir) {
   summ <- fromJSON(file.path(run_dir, "steps", "00_samplesheet", "summary.json"), simplifyVector = FALSE)
-  saved <- identical(summ$action, "save")
+  saved <- identical(summ$action, "save"); preview <- identical(summ$action, "lims_preview")
   L <- summ$lims
   info <- paste0('<div class="tiles">',
     sprintf('<div class="tile"><div class="v">%s</div><div class="l">order</div></div>', esc(L$order_id %||% "?")),
@@ -15,19 +15,22 @@ review_samplesheet <- function(run_dir) {
     '</div>')
   msgs <- c(unlist(summ$checks), unlist(summ$notes))
   gf <- summ$group_from %||% ""
-  intro <- if (saved) sprintf('<p><b>Saved</b> as <code>%s</code> (%s). Load uses this file.</p>', esc(summ$saved), esc(summ$source %||% ""))
+  intro <- if (preview) paste0('<p><b>LIMS-only preview: no report yet.</b> This is the sheet as the LIMS order gives it: samples in ID order, ',
+      if (nzchar(gf)) sprintf('groups from the LIMS <b>%s</b> column, ', esc(gf)) else '<b>no groups from the LIMS names or notes</b>, ',
+      'replicates, labels and spike levels. The run IDs, SPQC injections and Raw_Order come from the report: when it is in data/input, Claude makes the editable draft.</p>')
+    else if (saved) sprintf('<p><b>Saved</b> as <code>%s</code> (%s). Load uses this file.</p>', esc(summ$saved), esc(summ$source %||% ""))
     else paste0('<p>This is a first draft from the LIMS export and the report&apos;s run names. ',
       if (nzchar(gf)) sprintf('Groups come from the LIMS <b>%s</b> column (%s). ', esc(gf), esc(summ$candidates[[gf]]$rule)) else '<b>The LIMS names and notes don&apos;t give groups</b>: type them in the table, or use <b>Set group</b> for a range of rows. ',
       'Check the groups against the customer&apos;s email, fix anything in the table, then choose <b>Save this sheet</b> below and press <b>Send to Claude</b>.</p>')
-  data <- list(rows = summ$rows, runs = summ$runs, candidates = summ$candidates, group_from = gf, saved = saved,
-               spqc_ids = summ$lims$spqc_ids, problems = summ$problems)
+  data <- list(rows = summ$rows, runs = summ$runs, candidates = summ$candidates, group_from = gf, saved = saved, preview = preview,
+               spqc_ids = as.list(unlist(summ$lims$spqc_ids)), problems = as.list(unlist(summ$problems)))
   js_data <- gsub("</", "<\\/", toJSON(data, auto_unbox = TRUE, null = "null", na = "null", digits = NA), fixed = TRUE)
   lims_tbl <- summ$lims$table
   lims_df <- if (length(lims_tbl)) as.data.frame(do.call(rbind, lapply(lims_tbl, function(r) vapply(r, function(v) esc(v %||% ""), ""))), check.names = FALSE) else NULL
   body <- paste0('<section><h2>', if (saved) "Sample sheet saved" else "Review needed: edit the draft sample sheet", '</h2>', intro,
     if (length(msgs)) paste0('<ul class="msgs">', paste0('<li>', esc(msgs), '</li>', collapse = ""), '</ul>') else '', info, '</section>',
     '<section><h2>Sample sheet</h2>',
-    if (!saved) paste0('<div class="sstools">',
+    if (!saved && !preview) paste0('<div class="sstools">',
       '<label>Groups from <select id="t_from"></select></label> <button type="button" id="t_from_go">Use</button>',
       '<span class="sep"></span><label>Set group: LIMS # <input id="t_a" type="number" min="1" style="width:4em"> to <input id="t_b" type="number" min="1" style="width:4em"> = <input id="t_g" size="16" placeholder="group name"></label> <button type="button" id="t_set">Set</button>',
       '<span class="sep"></span><label>Rename group <select id="t_old"></select> to <input id="t_new" size="16"></label> <button type="button" id="t_ren">Rename</button>',
@@ -56,13 +59,13 @@ review_samplesheet <- function(run_dir) {
 .sstable .bad, #ssprob .bad { color:var(--warn-ink); font-weight:600; } .sstable input.bad { border-color:var(--warn-ink); }
 ul.msgs li { margin:.2em 0; }
 </style>'
-  write_review_page(run_dir, "00_samplesheet", "Step 0 - Sample sheet", if (saved) "Saved" else "Waiting for the analyst",
-                    if (saved) "done" else "waiting", body, extra_head = extra)
+  write_review_page(run_dir, "00_samplesheet", "Step 0 - Sample sheet", if (saved) "Saved" else if (preview) "Preview (no report yet)" else "Waiting for the analyst",
+                    if (saved) "done" else "waiting", body, extra_head = extra, decision_variant = if (preview) "preview" else "")
 }
 
 SS_JS <- '
 (function () {
-  const S = window.SS, rows = S.rows.map(r => Object.assign({}, r)), editable = !S.saved;
+  const S = window.SS, rows = S.rows.map(r => Object.assign({}, r)), editable = !S.saved && !S.preview;
   const COLS = ["ID", "Group", "Replicate", "Label", "QC Spike Level", "Set"];
   const tb = document.querySelector("#sst tbody"), prob = document.getElementById("ssprob");
   const $ = id => document.getElementById(id), str = v => v === null || v === undefined ? "" : String(v);
@@ -103,7 +106,7 @@ SS_JS <- '
     tb.innerHTML = "";
     rows.forEach((r, n) => { const tr = document.createElement("tr"); if (str(r.Group) === "SPQC") tr.className = "spqc";
       const ro = (t, cls) => { const td = document.createElement("td"); td.className = "ro " + (cls || ""); td.textContent = str(t); tr.appendChild(td); };
-      ro(n + 1); ro(r.lims_pos); ro(r.Raw_Order); ro(S.runs[r.Raw_Order - 1], "run"); ro(r.lims_name); ro(r.lims_notes);
+      ro(n + 1); ro(r.lims_pos); ro(S.preview ? "-" : r.Raw_Order); ro(S.preview ? "(no report yet)" : S.runs[r.Raw_Order - 1], "run"); ro(r.lims_name); ro(r.lims_notes);
       COLS.forEach(k => { const td = document.createElement("td");
         if (!editable) td.textContent = str(r[k]);
         else { const i = document.createElement("input"); i.value = str(r[k]); i.size = k === "ID" || k === "Group" || k === "Label" ? 16 : 5;
@@ -112,10 +115,10 @@ SS_JS <- '
           if (k === "Group" && !str(r.Group)) i.classList.add("bad");
           td.appendChild(i); }
         tr.appendChild(td); });
-      const m = document.createElement("td"); const ok = idOk(r.ID, S.runs[r.Raw_Order - 1]); m.innerHTML = ok ? "yes" : "<span class=\\"bad\\">NO</span>"; tr.appendChild(m);
+      const m = document.createElement("td"); const ok = idOk(r.ID, S.runs[r.Raw_Order - 1]); m.innerHTML = S.preview ? "-" : ok ? "yes" : "<span class=\\"bad\\">NO</span>"; tr.appendChild(m);
       tb.appendChild(tr); });
-    const p = problems();
-    prob.innerHTML = p.length ? "<p class=\\"bad\\">Not ready to save:</p><ul>" + p.map(x => "<li>" + x.replace(/</g, "&lt;") + "</li>").join("") + "</ul>"
+    const p = S.preview ? (S.problems || []) : problems();
+    prob.innerHTML = p.length ? "<p class=\\"bad\\">" + (S.preview ? "Already visible in the order:" : "Not ready to save:") + "</p><ul>" + p.map(x => "<li>" + x.replace(/</g, "&lt;") + "</li>").join("") + "</ul>"
                               : (editable ? "<p><b>Ready to save.</b> Every row has a group and its ID matches its run.</p>" : "");
     if (editable) { const o = $("t_old"); o.innerHTML = ""; gorder.forEach(g => { const e = document.createElement("option"); e.textContent = g; o.appendChild(e); }); drawOrder(); }
     return p; };
