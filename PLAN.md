@@ -653,6 +653,14 @@ One Spectronaut analysis, one TSV, with per-run `EG.TotalQuantity`, `EG.Qvalue` 
   rows). LIMS order = numerical ID order; spikes always alternate in ID order; replicates numbered in ID order. Rows: groups in
   blocks (analyst can reorder groups), SPQC always last. A sample is injected once (only SPQC repeats): two runs block the save.
   Test: `data/input/11488_shuffle_test/` (run columns shuffled) -> right sheet, Load + Parameters map every label to its own run (100%).
-- Later: fetch the export from the LIMS directly (needs the download endpoint, and the user's OK to log in); TIC/raw-file order
+- `--order=<id>` (user OK to log in, 2026-12-08): `pipeline/pamlims.R` logs in like the app and reads the order page's embedded
+  OrderPageContent JSON (samples with id, name, indexInOrder, notes, solvent, volume, pH ...; projectNumber; customerName;
+  principalInvestigator = the order's PI, principalInvestigators = all the customer's PIs; the app's "3rd name" PI guess can be
+  wrong). Identical to the Excel exports of orders 11503, 11548, 11528, 11550; 11488 from --order alone = the hand-made sheet.
+  The Excel button calls write_/send_sample_details_spreadsheet_for_user: not used (send may email). Login per account:
+  `~/.pamlims_credentials.rds` (tools/pamlims_credentials.R, mode 600); greg's /etc/secrets file is not readable by `user` and is
+  left alone. Web app: each server account needs its own file. Page data is not an official API: a LIMS update may break it
+  (the step then stops with a clear message).
+- Later: TIC/raw-file order
   when the report's run order is not the acquisition order; more exports to test group guessing.
 

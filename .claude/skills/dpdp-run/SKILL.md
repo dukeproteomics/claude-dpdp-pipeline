@@ -67,8 +67,8 @@ Never redirect logs into `data/` itself.
 
 ## Inputs the analyst provides
 1. The search report (Spectronaut precursor report `.tsv`, so far).
-2. The sample sheet (`.xlsx`) with groups and the QC spike level column, **or** the PAMLIMS order export
-   (`order_<order>_sample_details.xlsx`): then start with Step 0 (skill `dpdp-samplesheet`), which drafts the sheet for the analyst to edit.
+2. The sample sheet (`.xlsx`) with groups and the QC spike level column, **or** the PAMLIMS order ID (or its Excel export
+   `order_<order>_sample_details.xlsx`): then start with Step 0 (skill `dpdp-samplesheet`), which drafts the sheet for the analyst to edit.
 3. A run prefix (e.g. `11488_110326`).
 Ask for anything missing. Ask which spike-ins the project uses if they aren't the lab defaults (casein P02662/P02663 by level, ADH P00330/P00331 constant).
 

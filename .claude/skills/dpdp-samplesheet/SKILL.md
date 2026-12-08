@@ -9,17 +9,26 @@ The draft is a first pass. **The analyst checks it and fixes it on the page.** G
 not from the LIMS: never present the draft's groups as final.
 
 ## Inputs
-- **PAMLIMS export**: `order_<order>_sample_details.xlsx` (the LIMS "download sample list" button). Its name and its Order ID use
+- **PAMLIMS order ID** (preferred, `--order=11630`): the step logs in to PAMLIMS and reads the order's sample list from the order
+  page (`pipeline/pamlims.R`). Needs this account's login file `~/.pamlims_credentials.rds` (or `$DPDP_PAMLIMS_CREDENTIALS`): if it
+  is missing, ask the analyst to run `Rscript tools/pamlims_credentials.R` **in their own terminal** (it asks for the password
+  hidden; never ask for the password in the chat). The app's file (`PAMLIMS_LOGIN_PATH`) belongs to the app's account: don't use it.
+  The page gives the same IDs, order, names, notes, solvent, volume, pH, project, customer and PI as the Excel export (checked on
+  4 orders, 2026-12-08). The Excel button's endpoints (`write_` / `send_sample_details_spreadsheet_for_user`) are not called
+  (send may email the sheet). What was read is kept as `data/<prefix>/samplesheet/order_<n>_samples.json`.
+- **PAMLIMS export** (instead of `--order`, e.g. without a login): `order_<order>_sample_details.xlsx` (the LIMS "download sample list" button). Its name and its Order ID use
   the **order** number, which is not the project number (e.g. order 11548 = project 11488). The header block gives the project
   number, customer and PI. The sample table is `ID | Name | ...` (Notes, Solvent, Volume ... by sample type) up to `[end samples]`.
 - **Report**: the Spectronaut precursor `.tsv` or the DIA-NN `report.parquet` that Load will use. Run names give the IDs and the order.
 - **Prefix**: the run prefix for Load, e.g. `11488_120826` (project number first).
-Ask the analyst for the export if it's missing; don't look for it on the network shares.
+Ask the analyst for the order ID (or the export); don't look for files on the network shares. The order ID is not the project
+number: the page shows both, and the step checks the project number against the report and the prefix.
 
 ## Run
 ```
 cd /home/user/Claude_Shiny
-Rscript pipeline/steps/00_samplesheet.R --action=draft --lims=<order_export.xlsx> --data=<report> --prefix=<prefix> [--spike=standard|none]
+Rscript pipeline/steps/00_samplesheet.R --action=draft --order=<order ID> --data=<report> --prefix=<prefix> [--spike=standard|none]
+#   or --lims=<order_export.xlsx> instead of --order
 ```
 It writes `data/<prefix>/samplesheet/` (a copy of the export), `steps/00_samplesheet/summary.json` and
 `review/00_samplesheet.html`. Open the page through the review server (skill `dpdp-run`) and start `wait_decision.py --step=00_samplesheet`.

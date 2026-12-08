@@ -41,7 +41,7 @@ review_samplesheet <- function(run_dir) {
     '<b>Report column (Raw_Order)</b>: where the run is in the report, which is how Load finds each sample&apos;s data (not editable; it is not the acquisition order). ',
     'The ID must match its run name (Load&apos;s check): <code>152270</code> for <code>ID152270_01_...</code>, <code>152692_2</code> for the 2nd injection <code>ID152692_02_...</code>, <code>spqc_01</code> for <code>spqc_01_...</code>. ',
     'Group names: letters, digits and _ only; every group needs at least 2 samples.</p></section>',
-    if (!is.null(lims_df)) paste0('<section><details><summary>The LIMS export (', esc(basename(summ$inputs$lims)), ', sheet ', esc(L$sheet), ')</summary>', html_table(lims_df), '</details></section>') else '',
+    if (!is.null(lims_df)) paste0('<section><details><summary>', if (!is.null(summ$inputs$order)) sprintf('The LIMS sample list (order %s, read from the PAMLIMS order page; kept as %s)', esc(summ$inputs$order), esc(basename(summ$inputs$lims))) else paste0('The LIMS export (', esc(basename(summ$inputs$lims)), ', sheet ', esc(L$sheet), ')'), '</summary>', html_table(lims_df), '</details></section>') else '',
     '<script>window.SS = ', js_data, ';</script><script>', SS_JS, '</script>')
   extra <- '<style>
 .sstools { display:flex; flex-wrap:wrap; gap:.4em .6em; align-items:center; margin:.4em 0 .8em; }

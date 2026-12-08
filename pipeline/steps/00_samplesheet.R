@@ -3,8 +3,11 @@
 # review page, and saves the analyst's version as the .xlsx that Load reads.
 #
 # Usage:
-#   Rscript pipeline/steps/00_samplesheet.R --action=draft --lims=<order_<n>_sample_details.xlsx> --data=<report .tsv|.parquet> \
+#   Rscript pipeline/steps/00_samplesheet.R --action=draft --order=<PAMLIMS order ID> --data=<report .tsv|.parquet> \
 #       --prefix=<run prefix> [--outdir=$DPDP_DATA] [--spike=standard|none]
+#     or --lims=<order_<n>_sample_details.xlsx> (the LIMS Excel export) instead of --order.
+#   --order logs in to PAMLIMS with this account's login (tools/pamlims_credentials.R) and reads the order page (pipeline/pamlims.R);
+#   the sample list read is kept as <run>/samplesheet/order_<n>_samples.json.
 #   Rscript pipeline/steps/00_samplesheet.R --action=save --prefix=<run prefix> [--from_page | --sheet=<rows.json>] \
 #       [--decided_by=user] [--analyst=<name>] [--note=<why>]
 #
@@ -25,6 +28,7 @@ here <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", args0, value 
 source(file.path(here, "..", "common.R"))
 source(file.path(here, "..", "review.R"))
 source(file.path(here, "..", "samplesheet.R"))
+source(file.path(here, "..", "pamlims.R"))
 source(file.path(here, "..", "reviews", "00_samplesheet.R"))
 
 args <- parse_args()
@@ -37,11 +41,24 @@ sd <- step_dir(run_dir, "00_samplesheet")
 sfile <- file.path(sd, "summary.json")
 
 if (args$action == "draft") {
-  need(args, c("lims", "data"))
-  lims_file <- abs_path(args$lims); data_file <- abs_path(args$data)
+  need(args, "data")
+  if (is.null(args$lims) == is.null(args$order)) stop("Give --order=<PAMLIMS order ID> or --lims=<export .xlsx> (one of them)", call. = FALSE)
+  data_file <- abs_path(args$data)
   spike <- args$spike %||% "standard"
   if (!spike %in% c("standard", "none")) stop("--spike must be standard or none")
-  lims <- ss_read_lims(lims_file)
+  ss_dir <- file.path(run_dir, "samplesheet"); dir.create(ss_dir, showWarnings = FALSE, recursive = TRUE)
+  if (!is.null(args$order)) {
+    lims <- pamlims_order(args$order)
+    lims_file <- file.path(ss_dir, sprintf("order_%s_samples.json", lims$order_id))   # what was read, as a record
+    write_json(list(source = sprintf("%s/order?id=%s", PAMLIMS_URL, lims$order_id), read = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
+                    order_id = lims$order_id, project = lims$project, customer = lims$customer, pi = lims$pi, label = lims$label,
+                    status = lims$status, sample_format = lims$sheet, samples = lims$samples), lims_file, auto_unbox = TRUE, pretty = TRUE, na = "null")
+    lims$file <- lims_file
+  } else {
+    lims_file <- abs_path(args$lims)
+    lims <- ss_read_lims(lims_file)
+    invisible(file.copy(lims_file, file.path(ss_dir, basename(lims_file)), overwrite = TRUE))   # the export as it was used
+  }
   runs <- ss_report_runs(data_file)
   dr <- ss_draft(lims, runs, spike)
 
@@ -64,17 +81,15 @@ if (args$action == "draft") {
   if (file.exists(file.path(run_dir, paste0(prefix, ".db"))))
     checks <- c(checks, "This run is already loaded: saving a new sheet means Load again with --overwrite (the later steps start over).")
 
-  ss_dir <- file.path(run_dir, "samplesheet"); dir.create(ss_dir, showWarnings = FALSE, recursive = TRUE)
-  invisible(file.copy(lims_file, file.path(ss_dir, basename(lims_file)), overwrite = TRUE))   # the export as it was used
   summary <- list(step = "00_samplesheet", action = "draft", run_dir = run_dir,
-    inputs = list(lims = lims_file, data = data_file),
+    inputs = list(lims = lims_file, order = args$order, data = data_file),
     lims = list(order_id = lims$order_id, project = lims$project, customer = lims$customer, pi = lims$pi, sheet = lims$sheet,
                 samples = nrow(lims$samples), spqc_ids = lims$spqc_ids,
                 columns = setdiff(names(lims$samples), "ID"), table = lims$samples),
     runs = runs, spike = spike, group_from = dr$group_from, candidates = dr$candidates,
     rows = dr$rows, notes = dr$notes, checks = checks, problems = ss_validate(dr$rows, runs))
   write_summary(summary, sd)
-  log_decision(run_dir, "00_samplesheet", list(action = "draft", lims = lims_file, data = data_file, order_id = lims$order_id,
+  log_decision(run_dir, "00_samplesheet", list(action = "draft", lims = if (is.null(args$order)) lims_file else paste("PAMLIMS order page", lims$order_id), data = data_file, order_id = lims$order_id,
                                                project = lims$project, group_from = dr$group_from, spike = spike), analyst = args$analyst)
   cat(sprintf("Order %s, project %s (%s; PI %s): %d samples in the order, %d runs in the report\n", lims$order_id, lims$project,
               lims$customer, lims$pi, nrow(lims$samples), length(runs)))
