@@ -38,6 +38,7 @@ one in its left panel by itself; say "the <step> page is ready on the left". Run
 
 | Step | choice -> command |
 |---|---|
+| 00_samplesheet | `save` -> `00_samplesheet.R --action=save --prefix=<prefix> --from_page --decided_by=user`, then Load with the saved sheet; `other` -> discuss `fields.request` |
 | 01_load | `accept` -> `accept.R --step=01_load`; `fix` -> stop, discuss `fields.problem` |
 | any done step | `revisit` -> `revisit.R --step=<step> --from_page`; `cancel_revisit` -> `revisit.R --cancel --from_page`; `accept_rest` -> `replay.R --decided_by=user --step=<step> --from_page` (see Going back) |
 | 03_parameters | Options panel: `preview` ("Run with these settings") -> `03_parameters.R --from_page` (re-runs the step; then wait again); `apply` ("Accept these settings") -> `accept.R --step=03_parameters --from_page --decided_by=user`; `other` -> discuss `fields.request` |
@@ -66,13 +67,15 @@ Never redirect logs into `data/` itself.
 
 ## Inputs the analyst provides
 1. The search report (Spectronaut precursor report `.tsv`, so far).
-2. The sample sheet (`.xlsx`) with groups and the QC spike level column.
+2. The sample sheet (`.xlsx`) with groups and the QC spike level column, **or** the PAMLIMS order export
+   (`order_<order>_sample_details.xlsx`): then start with Step 0 (skill `dpdp-samplesheet`), which drafts the sheet for the analyst to edit.
 3. A run prefix (e.g. `11488_110326`).
 Ask for anything missing. Ask which spike-ins the project uses if they aren't the lab defaults (casein P02662/P02663 by level, ADH P00330/P00331 constant).
 
 ## Steps (skill to follow for each)
 | # | Step | Skill | Decision |
 |---|---|---|---|
+| 0 | Sample sheet (only without a sheet) | dpdp-samplesheet | edit and save the drafted sheet |
 | 1 | Load | dpdp-load | design matches data (accept) |
 | 2 | TIC | - | skipped (needs raw files) |
 | 3 | Parameters | dpdp-parameters | output level, peptide selection (accept) |

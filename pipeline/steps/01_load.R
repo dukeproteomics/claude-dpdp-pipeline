@@ -67,10 +67,24 @@ if ("EG.PrecursorId" %in% hdr && length(grep("EG.TotalQuantity", hdr)) > 1) {
 }
 
 run_dir <- file.path(outdir, prefix)
+# Step 0 (sample sheet) files are kept: they live in the run folder before Load makes it (the app's create_dir() deletes it).
+keep_ss <- c("samplesheet", file.path("steps", "00_samplesheet"), file.path("review", "00_samplesheet.html"))
+ss_stash <- NULL
 if (dir.exists(run_dir)) {
-  # The app's create_dir() deletes existing folders, so only allow this on request.
-  if (!isTRUE(args$overwrite)) stop("Project folder already exists: ", run_dir, "  (use --overwrite to replace it)")
+  # The app's create_dir() deletes existing folders, so only allow this on request (or when only Step 0 has run).
+  only_ss <- !length(list.files(run_dir, pattern = "\\.db$"))
+  if (!isTRUE(args$overwrite) && !only_ss) stop("Project folder already exists: ", run_dir, "  (use --overwrite to replace it)")
+  ss_stash <- file.path(tempdir(), "ss_stash"); dir.create(ss_stash, showWarnings = FALSE)
+  for (k in keep_ss) if (file.exists(file.path(run_dir, k))) {
+    dir.create(dirname(file.path(ss_stash, k)), showWarnings = FALSE, recursive = TRUE); file.copy(file.path(run_dir, k), dirname(file.path(ss_stash, k)), recursive = TRUE) }
+  dj <- file.path(run_dir, "decisions.jsonl")
+  if (file.exists(dj)) writeLines(grep('"step":"00_samplesheet"', readLines(dj, warn = FALSE), value = TRUE, fixed = TRUE), file.path(ss_stash, "decisions.jsonl"))
   unlink(run_dir, recursive = TRUE)
+}
+restore_ss <- function() {
+  if (is.null(ss_stash)) return(invisible())
+  for (k in c(keep_ss, "decisions.jsonl")) if (file.exists(file.path(ss_stash, k))) {
+    dir.create(dirname(file.path(run_dir, k)), showWarnings = FALSE, recursive = TRUE); file.copy(file.path(ss_stash, k), dirname(file.path(run_dir, k)), recursive = TRUE) }
 }
 
 use_app(c("Shiny_File.R", "Shiny_Startup.R", "Shiny_Data.R"))
@@ -88,6 +102,7 @@ params$error_path <- str_c(params$data_path, "Error")
 
 invisible(create_dir(params$data_path))
 invisible(create_dir(params$error_path))
+restore_ss()   # before the design file is read: it may be the Step 0 sheet in <run>/samplesheet/
 invisible(write_params(params, db_path))
 excel_to_db(design_file, "design", db_path)
 file_set(db_path)                  # Backup/, Extra/, QC/, String/, Phos/; archives app R files

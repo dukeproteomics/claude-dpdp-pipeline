@@ -19,8 +19,9 @@ from aiohttp import web, WSMsgType
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.geteuid() == 0
-STEPS = {"01_load", "03_parameters", "04_noise", "05_filter", "06_normalize", "06b_normalize_compare", "07_impute", "07b_impute_compare", "08_rollup",
+STEPS = {"00_samplesheet", "01_load", "03_parameters", "04_noise", "05_filter", "06_normalize", "06b_normalize_compare", "07_impute", "07b_impute_compare", "08_rollup",
          "09_qc", "10_stats", "10e_explore", "11_pathway", "12_phospho"}
+LONG_FIELDS, LONG_FIELD_MAX = {"sheet"}, 190000   # the sample sheet page sends its whole table
 RUN_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 FILE_RE = re.compile(r"^[A-Za-z0-9_.-]+\.html$")
 DATA_RE = re.compile(r"^[A-Za-z0-9_.-]+\.json\.gz$")   # page data loaded on demand (e.g. the Explore tab)
@@ -417,7 +418,7 @@ def make_app(cfg):
     @routes.post(B + "/runs/api/decision")
     async def decision(request):
         s = need(request, csrf=True)
-        if (request.content_length or 0) > 20000:
+        if (request.content_length or 0) > 200000:
             return web.json_response({"error": "bad body size"}, status=400)
         try:
             dec = await request.json()
@@ -428,7 +429,7 @@ def make_app(cfg):
             return web.json_response({"error": "bad run, step or choice"}, status=400)
         pw = pwd.getpwnam(s["user"])
         rec = {"run": os.path.basename(d), "step": step, "choice": dec["choice"][:200],
-               "fields": {str(k)[:60]: str(v)[:500] for k, v in (dec.get("fields") or {}).items()},
+               "fields": {str(k)[:60]: str(v)[:(LONG_FIELD_MAX if str(k) in LONG_FIELDS else 500)] for k, v in (dec.get("fields") or {}).items()},
                "note": str(dec.get("note", ""))[:500], "analyst": (pw.pw_gecos.split(",")[0] or s["user"])[:100],
                "user": s["user"], "submitted": time.strftime("%Y-%m-%d %H:%M:%S"), "source": "web app"}
         path = os.path.join(d, "review", "pending_decision.json")

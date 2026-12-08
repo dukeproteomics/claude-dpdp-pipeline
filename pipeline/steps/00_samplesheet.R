@@ -1,0 +1,132 @@
+# Step 0 - Sample sheet (before Load; not in the Shiny app, which needs the sheet made by hand)
+# Drafts the design file (SampleList) from the PAMLIMS order export and the search report's run names, shows it on an editable
+# review page, and saves the analyst's version as the .xlsx that Load reads.
+#
+# Usage:
+#   Rscript pipeline/steps/00_samplesheet.R --action=draft --lims=<order_<n>_sample_details.xlsx> --data=<report .tsv|.parquet> \
+#       --prefix=<run prefix> [--outdir=$DPDP_DATA] [--spike=standard|none]
+#   Rscript pipeline/steps/00_samplesheet.R --action=save --prefix=<run prefix> [--from_page | --sheet=<rows.json>] \
+#       [--decided_by=user] [--analyst=<name>] [--note=<why>]
+#
+# draft: groups from the LIMS Name or Notes column when they follow "<group>_<n>" (or repeat), else left empty for the analyst;
+#   SPQC runs from the order's spqc row, from text run names (spqc_01_...) or from IDs that are not in the order (flagged);
+#   Raw_Order = the run's position in the report (Load's order); Replicate and Label (Group_n) numbered in run order;
+#   QC Spike Level = the lab's casein layout (samples 1, 2, 1, 2 ... in run order, SPQC 1.5) or --spike=none (0).
+# save: the table from the page (field "sheet") or --sheet (JSON array of rows), else the draft as it is; checked with Load's rules
+#   (group per row, no one-sample group, unique IDs and labels, ID matches its run), then written to
+#   <run>/samplesheet/<project>_SampleList_<mmddyy>.xlsx. Load: --design=<that file> (Load keeps the samplesheet folder).
+#
+# Output: <outdir>/<prefix>/steps/00_samplesheet/summary.json, review/00_samplesheet.html, decisions.jsonl
+
+args0 <- commandArgs(trailingOnly = FALSE)
+here <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", args0, value = TRUE))))
+source(file.path(here, "..", "common.R"))
+source(file.path(here, "..", "review.R"))
+source(file.path(here, "..", "samplesheet.R"))
+source(file.path(here, "..", "reviews", "00_samplesheet.R"))
+
+args <- parse_args()
+need(args, c("action", "prefix"))
+outdir <- normalizePath(args$outdir %||% Sys.getenv("DPDP_DATA", "/home/user/Claude_Shiny/data"), mustWork = TRUE)
+prefix <- args$prefix
+if (!grepl("^[A-Za-z0-9_.-]+$", prefix)) stop("Prefix may only contain letters, digits, _ . -")
+run_dir <- file.path(outdir, prefix)
+sd <- step_dir(run_dir, "00_samplesheet")
+sfile <- file.path(sd, "summary.json")
+
+if (args$action == "draft") {
+  need(args, c("lims", "data"))
+  lims_file <- abs_path(args$lims); data_file <- abs_path(args$data)
+  spike <- args$spike %||% "standard"
+  if (!spike %in% c("standard", "none")) stop("--spike must be standard or none")
+  lims <- ss_read_lims(lims_file)
+  runs <- ss_report_runs(data_file)
+  dr <- ss_draft(lims, runs, spike)
+
+  # Order / project numbers: the export, the report and the prefix should agree (they are easy to mix up).
+  checks <- character(0)
+  fo <- sub("^order_([0-9]+).*", "\\1", basename(lims_file))
+  if (grepl("^order_[0-9]+", basename(lims_file)) && !identical(fo, lims$order_id))
+    checks <- c(checks, sprintf("The file name says order %s but the export says Order ID %s.", fo, lims$order_id))
+  in_name <- function(n, x) !is.na(n) && grepl(paste0("(^|[^0-9])", n, "([^0-9]|$)"), x)
+  where <- c(report = basename(data_file), runs = paste(runs, collapse = " "))
+  for (w in names(where)) {
+    if (!in_name(lims$project, where[[w]]) && in_name(lims$order_id, where[[w]]))
+      checks <- c(checks, sprintf("The %s name%s has the order number %s, not the project number %s: are they swapped in the export?", w, if (w == "runs") "s" else "", lims$order_id, lims$project))
+    else if (!in_name(lims$project, where[[w]]))
+      checks <- c(checks, sprintf("The project number %s (from the export) is not in the %s name%s: is this the right export?", lims$project, w, if (w == "runs") "s" else ""))
+  }
+  pp <- sub("^([0-9]+).*", "\\1", prefix)
+  if (grepl("^[0-9]+", prefix) && !identical(pp, lims$project))
+    checks <- c(checks, sprintf("The run prefix starts with %s but the export's project is %s.", pp, lims$project))
+  if (file.exists(file.path(run_dir, paste0(prefix, ".db"))))
+    checks <- c(checks, "This run is already loaded: saving a new sheet means Load again with --overwrite (the later steps start over).")
+
+  ss_dir <- file.path(run_dir, "samplesheet"); dir.create(ss_dir, showWarnings = FALSE, recursive = TRUE)
+  invisible(file.copy(lims_file, file.path(ss_dir, basename(lims_file)), overwrite = TRUE))   # the export as it was used
+  summary <- list(step = "00_samplesheet", action = "draft", run_dir = run_dir,
+    inputs = list(lims = lims_file, data = data_file),
+    lims = list(order_id = lims$order_id, project = lims$project, customer = lims$customer, pi = lims$pi, sheet = lims$sheet,
+                samples = nrow(lims$samples), spqc_ids = lims$spqc_ids,
+                columns = setdiff(names(lims$samples), "ID"), table = lims$samples),
+    runs = runs, spike = spike, group_from = dr$group_from, candidates = dr$candidates,
+    rows = dr$rows, notes = dr$notes, checks = checks, problems = ss_validate(dr$rows, runs))
+  write_summary(summary, sd)
+  log_decision(run_dir, "00_samplesheet", list(action = "draft", lims = lims_file, data = data_file, order_id = lims$order_id,
+                                               project = lims$project, group_from = dr$group_from, spike = spike), analyst = args$analyst)
+  cat(sprintf("Order %s, project %s (%s; PI %s): %d samples in the order, %d runs in the report\n", lims$order_id, lims$project,
+              lims$customer, lims$pi, nrow(lims$samples), length(runs)))
+  cat("Groups from:", if (nzchar(dr$group_from)) dr$group_from else "(none: the analyst types them)", "\n")
+  print(dr$rows[order(dr$rows$Raw_Order), c(SS_COLS, "lims_name")], row.names = FALSE)
+  for (x in c(checks, dr$notes)) cat("  - ", x, "\n", sep = "")
+  if (length(summary$problems)) cat("Not ready to save:\n", paste0("  * ", summary$problems, collapse = "\n"), "\n")
+  cat("Review page:", review_samplesheet(run_dir), "\n>>> Waiting for the analyst to edit and save the sheet on the page.\n")
+
+} else if (args$action == "save") {
+  if (!file.exists(sfile)) stop("No draft for ", prefix, ": run --action=draft first.", call. = FALSE)
+  summ <- fromJSON(sfile, simplifyVector = TRUE)
+  runs <- summ$runs
+  rows <- as.data.frame(summ$rows, check.names = FALSE)
+  src <- "draft as it is"
+  sheet_json <- NULL
+  if (isTRUE(args$from_page) || identical(args$from_page, "TRUE")) {
+    pend <- file.path(run_dir, "review", "pending_decision.json")
+    if (!file.exists(pend)) stop("--from_page: no decision from the review page (", pend, ")", call. = FALSE)
+    pd <- fromJSON(pend, simplifyVector = FALSE)
+    if (!identical(pd$step, "00_samplesheet") || !identical(pd$choice, "save")) stop("--from_page: the page decision is not a save of the sample sheet", call. = FALSE)
+    sheet_json <- pd$fields$sheet; src <- "review page"
+  } else if (!is.null(args$sheet)) { sheet_json <- paste(readLines(abs_path(args$sheet), warn = FALSE), collapse = "\n"); src <- basename(args$sheet) }
+  if (!is.null(sheet_json)) {
+    ed <- as.data.frame(fromJSON(sheet_json, simplifyVector = TRUE), check.names = FALSE)
+    miss <- setdiff(SS_COLS, names(ed)); if (length(miss)) stop("The sheet sent has no column(s): ", paste(miss, collapse = ", "), call. = FALSE)
+    ed[] <- lapply(ed, function(x) trimws(as.character(x)))
+    i <- match(as.integer(ed$Raw_Order), rows$Raw_Order)
+    if (anyNA(i) || nrow(ed) != nrow(rows)) stop("The sheet sent does not have one row per run (Raw_Order 1..", nrow(rows), ")", call. = FALSE)
+    before <- rows
+    for (k in setdiff(SS_COLS, "Raw_Order")) rows[[k]][i] <- ed[[k]]
+    changed <- sum(vapply(setdiff(SS_COLS, "Raw_Order"), function(k) sum(as.character(before[[k]]) != as.character(rows[[k]]), na.rm = TRUE), 0))
+  } else changed <- 0
+  problems <- ss_validate(rows, runs)
+  if (length(problems)) {
+    summ$rows <- rows; summ$problems <- problems; summ$action <- "draft"
+    write_summary(summ, sd)
+    pend <- file.path(run_dir, "review", "pending_decision.json")   # set the refused page decision aside, so the page can send again
+    if (file.exists(pend)) { done <- file.path(run_dir, "review", "decisions_done"); dir.create(done, showWarnings = FALSE)
+      file.rename(pend, file.path(done, paste0(format(Sys.time(), "%Y%m%d_%H%M%S"), "_00_samplesheet_refused.json"))) }
+    review_samplesheet(run_dir)
+    stop("The sheet is not saved:\n  * ", paste(problems, collapse = "\n  * "), call. = FALSE)
+  }
+  out <- file.path(run_dir, "samplesheet", sprintf("%s_SampleList_%s.xlsx", summ$lims$project %||% prefix, format(Sys.Date(), "%m%d%y")))
+  ss_write(rows, out)
+  summ$rows <- rows; summ$problems <- character(0); summ$action <- "save"; summ$saved <- out; summ$source <- src
+  write_summary(summ, sd)
+  grp <- table(rows$Group)
+  log_decision(run_dir, "00_samplesheet", list(action = "save", saved = out, source = src, cells_changed = changed,
+                                               groups = as.list(setNames(as.integer(grp), names(grp))),
+                                               decided_by = args$decided_by %||% "claude"),
+               note = args$note %||% "", analyst = args$analyst)
+  cat("Saved:", out, sprintf("(%d cells changed from the draft; %s)\n", changed, src))
+  print(rows[order(rows$Raw_Order), SS_COLS], row.names = FALSE)
+  cat("Review page:", review_samplesheet(run_dir), "\n")
+  cat(sprintf(">>> Next: Load with --design=%s --prefix=%s\n", out, prefix))
+} else stop("--action must be draft or save")

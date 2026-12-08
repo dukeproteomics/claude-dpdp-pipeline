@@ -1,0 +1,65 @@
+---
+name: dpdp-samplesheet
+description: Step 0 of the DPDP proteomics pipeline (before Load; the Shiny app has no such step). Use when an analyst has the PAMLIMS order export (order_<n>_sample_details.xlsx) and the search report but no sample sheet, or asks to "make the sample sheet", "build the design file", "start from the LIMS sample list". Drafts the SampleList (groups, SPQC, Raw_Order, replicates, labels, QC spike levels) from the export and the report's run names, shows it on an editable review page, and saves the analyst's version for Load.
+---
+
+# Step 0 - Sample sheet
+
+The draft is a first pass. **The analyst checks it and fixes it on the page.** Groups often come from the customer's email and
+not from the LIMS: never present the draft's groups as final.
+
+## Inputs
+- **PAMLIMS export**: `order_<order>_sample_details.xlsx` (the LIMS "download sample list" button). Its name and its Order ID use
+  the **order** number, which is not the project number (e.g. order 11548 = project 11488). The header block gives the project
+  number, customer and PI. The sample table is `ID | Name | ...` (Notes, Solvent, Volume ... by sample type) up to `[end samples]`.
+- **Report**: the Spectronaut precursor `.tsv` or the DIA-NN `report.parquet` that Load will use. Run names give the IDs and the order.
+- **Prefix**: the run prefix for Load, e.g. `11488_120826` (project number first).
+Ask the analyst for the export if it's missing; don't look for it on the network shares.
+
+## Run
+```
+cd /home/user/Claude_Shiny
+Rscript pipeline/steps/00_samplesheet.R --action=draft --lims=<order_export.xlsx> --data=<report> --prefix=<prefix> [--spike=standard|none]
+```
+It writes `data/<prefix>/samplesheet/` (a copy of the export), `steps/00_samplesheet/summary.json` and
+`review/00_samplesheet.html`. Open the page through the review server (skill `dpdp-run`) and start `wait_decision.py --step=00_samplesheet`.
+
+## What the draft does
+- **One row per run**, in the report's order: `Raw_Order` = the run's position (Load matches samples to data columns this way; not editable).
+- **ID** from the run name: `ID152270_01_...` -> `152270`; repeat injections `ID152692_01/02/03` -> `152692_1/2/3`; text names
+  `spqc_01_...` -> `spqc_01` (kept as written: some scientists don't give the SPQC an ID).
+- **SPQC**: the order's `spqc` row, text run names with spqc/pool/qc, or a numeric ID not in the order (a pool given a new ID;
+  flagged). Group `SPQC`, labels `SPQC_1..n`.
+- **Groups** from the LIMS `Name` or `Notes` column when it reads `<group>_<n>` / `<group><n>` (DMSO_1, A1, 9-14_51-1) or
+  repeats (WT, WT, KO), with >= 2 groups of >= 2 samples. Only Name and Notes are used (not Solvent etc.). Otherwise groups are
+  left empty. Group names are cleaned to letters, digits and `_` (9-14_51 -> 9_14_51).
+- **Replicate** 1..n within each group in run order; **Label** = `Group_Replicate`; **Set** = 1.
+- **QC Spike Level**: `standard` = the lab's casein layout (user, 2026-12-08): samples 1, 2, 1, 2 ... in run order, SPQC 1.5.
+  `none` = 0 everywhere (projects without the casein spike).
+- **Checks**: order / project numbers (file name vs export; the project number should be in the report and run names; if the
+  order number is there instead they may be swapped in the export; prefix vs project), order samples without a run, runs not in the
+  order, repeat injections of samples. Ask the analyst to double-check the export when a number check fails.
+
+Tested on 11485, 11488, 11504, 11531 (2026-12-08) against the hand-made sheets: 11485 and 11488 identical; 11504 right
+groups, named 9_14_51 / 9_14_55 (the analyst used 51C / 55Ex from the customer); 11531 no groups in the LIMS (S1-S15, notes are
+mouse numbers): the analyst assigns CreNeg/CrePos x Biotin/NoBiotin by row range.
+
+## The page
+An editable table (ID, Group, Replicate, Label, QC Spike Level, Set) next to the run name and the LIMS name and notes, with tools:
+groups from a LIMS column, **Set group** for a range of rows, **Rename group**, QC spike layout, and Replicate/Label following
+Group (on by default; a label edited by hand is kept). Load's rules are checked as the analyst types (every row has a group, no
+one-sample group, unique IDs and labels, the ID matches its run); **Send to Claude** with "Save this sheet" is blocked until they pass.
+
+## Decision -> command
+| choice | command |
+|---|---|
+| `save` | `Rscript pipeline/steps/00_samplesheet.R --action=save --prefix=<prefix> --from_page --decided_by=user` |
+| `other` | discuss `fields.request` |
+
+In the chat instead: write the edited rows as JSON (`[{"Raw_Order":1,"ID":..,"Group":..,"Replicate":..,"Label":..,"QC Spike Level":..,"Set":..}, ...]`)
+to the scratchpad and run `--action=save --sheet=<file> --decided_by=user`. Without `--from_page` / `--sheet` the draft is saved as it is.
+Save refuses a sheet that fails the checks (and sets the page decision aside so the page can send again); show the analyst the reasons.
+
+Save writes `data/<prefix>/samplesheet/<project>_SampleList_<mmddyy>.xlsx` (sheet `SampleList`, Load's columns). Then go straight
+on to Load with `--design=<that file> --prefix=<prefix>` (skill `dpdp-load`): Load keeps the samplesheet folder, this step's page and
+its decisions, and needs no `--overwrite` when only Step 0 has run.

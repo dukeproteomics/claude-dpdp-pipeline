@@ -76,6 +76,7 @@ State stays in the app's SQLite `.db` format, so a Claude run can be opened in S
 ## Steps (precursor → protein path first)
 | # | Step | Status |
 |---|------|--------|
+| 0 | Sample sheet (pipeline only) | done 2026-12-08: `00_samplesheet.R`, `samplesheet.R`, skill `dpdp-samplesheet`; draft from the PAMLIMS export + run names, editable page |
 | 1 | Load | done 2026-11-03: `pipeline/steps/01_load.R`, skill `dpdp-load`; matches Shiny ref |
 | 2 | TIC | skipped for now (needs raw files; the reference run didn't use it) |
 | 3 | Parameters | done 2026-11-03: `03_parameters.R`, skill `dpdp-parameters`; matches Shiny ref (except random colors) |
@@ -635,3 +636,19 @@ One Spectronaut analysis, one TSV, with per-run `EG.TotalQuantity`, `EG.Qvalue` 
 - Run q 0.02 (+ global 0.01) from the same q 0.05 report (`10658_diann_q02_120326`, `_q02_limpa_`): 3.07M values. Perseus 3,888 true calls,
   observed FDR 2.2% / worst 4.7%, wrong-direction 10.7, E. coli |bias| 0.24. In between 1% and 0.05 on every measure, no sweet spot:
   recovering values trades fewer false calls for compressed low-abundance ratios.
+
+## Step 0: sample sheet from the PAMLIMS export (user, 2026-12-08)
+- Goal: a first-pass SampleList from the LIMS order export (`order_<order>_sample_details.xlsx`, the "download sample list"
+  button) and the report's run names; the analyst edits it in an editable table on the review page, then Load reads it.
+- Facts from the user: the casein layout is standard (samples 1, 2, 1, 2 ... in run order, SPQC 1.5; 0 when not spiked). Groups
+  come from the customer's emails: sometimes right in the LIMS, often not. SPQC may get a new ID, or none (text such as spqc_01).
+  Order and project numbers get mixed up: the step checks them. Test only with files in data/input (the user downloads exports).
+- Exports in data/input (2026-12-08): 11485 (order 11503), 11488 (11548), 11504 (11528), 11531 (11550). Draft vs hand-made:
+  11485 and 11488 identical; 11504 right groups but LIMS names (9_14_51 / 9_14_55; analyst used 51C / 55Ex); 11531 no groups in
+  the LIMS (Name S1-S15, Notes mouse numbers), Solvent column ignored on purpose (its "elutant / eluent" typo looked like groups).
+  11504 end to end (throwaway run `11504_sstest`): page edits in headless Chrome -> save -> identical to the hand-made sheet -> Load OK.
+- Page decisions: field `sheet` (the whole table as JSON) may be up to 190,000 characters (review_server.py and web/server.py; other
+  fields stay at 500). Load keeps `samplesheet/`, Step 0's page and its decisions, and needs no --overwrite when only Step 0 ran.
+- Later: fetch the export from the LIMS directly (needs the download endpoint, and the user's OK to log in); TIC/raw-file order
+  when the report's run order is not the acquisition order; more exports to test group guessing.
+

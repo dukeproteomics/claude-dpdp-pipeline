@@ -7,6 +7,8 @@ description: Step 1 of the DPDP proteomics pipeline (same as the Shiny app's Loa
 
 ## Inputs
 - **Design file** (.xlsx, sheet `SampleList`): columns `Set, Raw_Order, Replicate, QC Spike Level, ID, Label, Group`.
+  No sheet yet, only the PAMLIMS order export? Run Step 0 first (skill `dpdp-samplesheet`); it saves the sheet in
+  `data/<prefix>/samplesheet/`, and Load keeps that folder (no `--overwrite` needed when only Step 0 has run).
 - **Data file**: Spectronaut report (.tsv), DIA-NN 2.x `report.parquet`, or PD PSMs export (expects a matching `PeptideGroups` file next to it).
 - **Prefix**: project name. Convention: `<project#>_<MMDDYY>`, e.g. `11488_110326`. Ask the user if unsure.
 

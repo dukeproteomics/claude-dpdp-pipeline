@@ -13,9 +13,14 @@ import json, os, re, sys
 def page_decision_for(cmd):
     """True if the command's run has a pending review-page decision for the command's step."""
     m = re.search(r"--db=(\S+)", cmd)
-    if not m:
-        return False
-    run_dir = os.path.dirname(os.path.abspath(m.group(1).strip("'\"")))
+    if m:
+        run_dir = os.path.dirname(os.path.abspath(m.group(1).strip("'\"")))
+    else:   # Step 0 (sample sheet) runs before the .db exists: --prefix [--outdir]
+        p = re.search(r"--prefix=(\S+)", cmd)
+        if not p:
+            return False
+        o = re.search(r"--outdir=(\S+)", cmd)
+        run_dir = os.path.join(o.group(1).strip("'\"") if o else os.environ.get("DPDP_DATA", "/home/user/Claude_Shiny/data"), p.group(1).strip("'\""))
     s = re.search(r"steps/(\d\d)_\w+\.R", cmd) or re.search(r"--step=(\d\d)_\w+", cmd)
     try:
         rec = json.load(open(os.path.join(run_dir, "review", "pending_decision.json")))

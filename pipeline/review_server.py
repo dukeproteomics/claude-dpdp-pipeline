@@ -15,13 +15,14 @@ import argparse, json, os, re, secrets, sys, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, unquote
 
-STEPS = {"01_load", "03_parameters", "04_noise", "05_filter", "06_normalize", "06b_normalize_compare", "07_impute",
+STEPS = {"00_samplesheet", "01_load", "03_parameters", "04_noise", "05_filter", "06_normalize", "06b_normalize_compare", "07_impute",
          "07b_impute_compare", "08_rollup", "09_qc", "10_stats", "10e_explore", "11_pathway", "12_phospho"}
 RUN_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 FILE_RE = re.compile(r"^[A-Za-z0-9_.-]+\.html$")
 DATA_RE = re.compile(r"^[A-Za-z0-9_.-]+\.json\.gz$")   # page data loaded on demand (e.g. the Explore tab)
 XLSX_RE, SUB_RE = re.compile(r"^[A-Za-z0-9_.-]+\.xlsx$"), re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
-MAX_BODY = 20000
+MAX_BODY = 200000   # the sample sheet page sends its whole table
+LONG_FIELDS, LONG_FIELD_MAX = {"sheet"}, 190000   # fields allowed past 500 characters
 
 
 def make_handler(data_root, token):
@@ -113,7 +114,7 @@ def make_handler(data_root, token):
             if not d or step not in STEPS or not isinstance(dec.get("choice"), str):
                 return self.send(400, json.dumps({"error": "bad run, step or choice"}))
             rec = {"run": os.path.basename(d), "step": step, "choice": dec["choice"][:200],
-                   "fields": {str(k)[:60]: str(v)[:500] for k, v in (dec.get("fields") or {}).items()},
+                   "fields": {str(k)[:60]: str(v)[:(LONG_FIELD_MAX if str(k) in LONG_FIELDS else 500)] for k, v in (dec.get("fields") or {}).items()},
                    "note": str(dec.get("note", ""))[:500], "analyst": str(dec.get("analyst", ""))[:100],
                    "submitted": time.strftime("%Y-%m-%d %H:%M:%S"), "source": "review page"}
             path = os.path.join(d, "review", "pending_decision.json")

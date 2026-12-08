@@ -201,6 +201,11 @@ applied_settings <- function(decisions, step) {
 decision_spec <- function(step, variant, p, run_dir = NULL) {
   g <- function(k, d = "") { v <- p[[k]]; if (is.null(v) || length(v) == 0 || is.na(v[1])) d else as.character(v[1]) }
   spec <- switch(paste0(step, if (nzchar(variant)) paste0(":", variant) else ""),
+    "00_samplesheet" = list(q = "Is the sample sheet right?", nxt = "Step 1 - Load",
+      help = "Edit the table above (groups from the customer&apos;s email), then choose <b>Save this sheet</b> and press <b>Send to Claude</b>. The whole table is sent; Claude saves it and goes on to Load.",
+      global = list(fld("sheet", "", "hidden")),
+      choices = list(ch("save", "Save this sheet and go on to Load"),
+                     ch("other", "Something else (a question, or a change the table can&apos;t make)", list(fld("request", "What?"))))),
     "01_load" = list(q = "Does the design match the data?", nxt = "Step 3 - Parameters", choices = list(
       ch("accept", "Yes, continue"), ch("fix", "No, fix the sample sheet", list(fld("problem", "What is wrong?"))))),
     "03_parameters" = list(q = "set the Parameters below, Run, then Accept", nxt = "Step 4 - Noise",
@@ -293,7 +298,8 @@ DECISION_JS <- '
   const API = location.pathname.replace(/[^\\/]+\\/review\\/[^\\/]*$/, "") + "api/";   // review_server: /api/; web app: <base>/runs/api/
   const token = document.querySelector("meta[name=dpdp-token]").content, served = location.protocol.startsWith("http") && token !== "__DPDP_" + "TOKEN__";
   const el = (t, a = {}, h = "") => { const e = document.createElement(t); Object.entries(a).forEach(([k, v]) => e.setAttribute(k, v)); e.innerHTML = h; return e; };
-  const field = (f, pre) => { const w = el("label", { class: "dfield" }, f.label + " ");
+  const field = (f, pre) => { if (f.type === "hidden") { const h = el("input", { type: "hidden" }); h.dataset.name = f.name; h.dataset.pre = pre; return h; }
+    const w = el("label", { class: "dfield" }, f.label + " ");
     let inp;
     if (f.type === "select") { inp = el("select"); (f.options || []).forEach(o => inp.appendChild(el("option", o === f.default ? { selected: "" } : {}, o))); }
     else if (f.type === "checkbox") { inp = el("input", { type: "checkbox" }); inp.checked = f.default === "true"; }
